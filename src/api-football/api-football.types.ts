@@ -5,8 +5,11 @@ export interface ApiFootballStatus {
   requests: { current: number; limit_day: number };
 }
 
-/** Envoltura común de todas las respuestas de API-Football. */
-export interface ApiFootballEnvelope<T> {
+/**
+ * Envoltura de GET /status: a diferencia del resto de endpoints, `response` es un objeto
+ * (o [] si hay error). Para los demás endpoints usar ApiFootballEnvelope de ./models.
+ */
+export interface ApiStatusEnvelope<T> {
   get: string;
   parameters: Record<string, string> | [];
   errors: Record<string, string> | string[];

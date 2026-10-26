@@ -2,7 +2,9 @@ import { HttpModule } from '@nestjs/axios';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiFootballConfig } from '../config/configuration';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { ApiFootballService } from './api-football.service';
+import { ApiRawResponse } from './entities/api-raw-response.entity';
 
 @Module({
   imports: [
@@ -18,6 +20,7 @@ import { ApiFootballService } from './api-football.service';
         };
       },
     }),
+    TypeOrmModule.forFeature([ApiRawResponse]),
   ],
   providers: [ApiFootballService],
   exports: [ApiFootballService],
