@@ -18,6 +18,11 @@ export const apiFootballConfig = registerAs('apiFootball', () => ({
   url: process.env.API_FOOTBALL_URL ?? 'https://v3.football.api-sports.io',
 }));
 
+export const modelServiceConfig = registerAs('modelService', () => ({
+  url: process.env.MODEL_SERVICE_URL ?? 'http://127.0.0.1:8000',
+}));
+
 export type AppConfig = ReturnType<typeof appConfig>;
 export type DatabaseConfig = ReturnType<typeof databaseConfig>;
 export type ApiFootballConfig = ReturnType<typeof apiFootballConfig>;
+export type ModelServiceConfig = ReturnType<typeof modelServiceConfig>;

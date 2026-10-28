@@ -1,6 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { apiFootballConfig, appConfig, databaseConfig } from './configuration';
+import {
+  apiFootballConfig,
+  appConfig,
+  databaseConfig,
+  modelServiceConfig,
+} from './configuration';
 import { validateEnv } from './env.validation';
 
 @Module({
@@ -8,7 +13,7 @@ import { validateEnv } from './env.validation';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
-      load: [appConfig, databaseConfig, apiFootballConfig],
+      load: [appConfig, databaseConfig, apiFootballConfig, modelServiceConfig],
       validate: validateEnv,
     }),
   ],
