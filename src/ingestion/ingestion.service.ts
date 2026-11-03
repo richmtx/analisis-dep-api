@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { ApiFootballService } from '../api-football/api-football.service';
 import {
@@ -12,6 +17,7 @@ import { Fixture } from '../football/entities/fixture.entity';
 import { Season } from '../football/entities/season.entity';
 import { Team } from '../football/entities/team.entity';
 import { Venue } from '../football/entities/venue.entity';
+import { RequestPlan, fixturesCacheKey, planRequests } from './request-plan';
 
 /** Respuestas de menos de este tiempo se reutilizan desde api_raw_responses. */
 const CACHE_MAX_AGE_HOURS = 24;
@@ -37,6 +43,28 @@ export interface IngestionSummary {
   };
 }
 
+export type BatchItemResult =
+  | { league: number; season: number; status: 'ok'; summary: IngestionSummary }
+  | { league: number; season: number; status: 'error'; error: string };
+
+export interface BatchSummary {
+  leagues: number[];
+  seasons: number[];
+  force: boolean;
+  apiRequests: {
+    /** Cálculo previo, en el peor caso. */
+    estimated: RequestPlan;
+    /** Solicitudes reales hechas a API-Football durante el lote. */
+    spent: number;
+    remainingBefore: number;
+    /** Al terminar (menor entre /status y el último encabezado); null si /status no respondió. */
+    remainingAfter: number | null;
+  };
+  ok: number;
+  failed: number;
+  results: BatchItemResult[];
+}
+
 @Injectable()
 export class IngestionService {
   private readonly logger = new Logger(IngestionService.name);
@@ -55,10 +83,15 @@ export class IngestionService {
     leagueId: number,
     seasonYear: number,
     force = false,
+    /** En un lote con force, /leagues se fuerza solo en la primera temporada de cada liga. */
+    forceLeague = force,
   ): Promise<IngestionSummary> {
     const cacheOptions = { maxAgeHours: CACHE_MAX_AGE_HOURS, force };
 
-    const leagueRes = await this.apiFootball.getLeague(leagueId, cacheOptions);
+    const leagueRes = await this.apiFootball.getLeague(leagueId, {
+      ...cacheOptions,
+      force: forceLeague,
+    });
     const leagueItem = leagueRes.data.response[0];
     if (!leagueItem) {
       throw new BadRequestException(
@@ -114,6 +147,132 @@ export class IngestionService {
 
     this.logger.log(
       `Ingesta ${leagueId}/${seasonYear}: ${JSON.stringify(summary)}`,
+    );
+    return summary;
+  }
+
+  /** Cuántas solicitudes gastaría un lote, según lo que hay hoy en caché. */
+  async planBatch(
+    leagues: number[],
+    seasons: number[],
+    force: boolean,
+  ): Promise<RequestPlan> {
+    const cachedLeagues = new Set<number>();
+    const cachedFixtures = new Set<string>();
+    if (!force) {
+      for (const league of new Set(leagues)) {
+        if (
+          await this.apiFootball.isLeagueCached(league, CACHE_MAX_AGE_HOURS)
+        ) {
+          cachedLeagues.add(league);
+        }
+        for (const season of new Set(seasons)) {
+          const cached = await this.apiFootball.isFixturesCached(
+            league,
+            season,
+            CACHE_MAX_AGE_HOURS,
+          );
+          if (cached) cachedFixtures.add(fixturesCacheKey(league, season));
+        }
+      }
+    }
+    return planRequests(leagues, seasons, force, {
+      leagues: cachedLeagues,
+      fixtures: cachedFixtures,
+    });
+  }
+
+  /**
+   * Ingesta varias ligas y temporadas en orden, con ingestFixtures para cada par.
+   * No empieza si las solicitudes restantes del día no alcanzan (409).
+   * Si un par falla, sigue con los demás.
+   */
+  async ingestBatch(
+    leaguesIn: number[],
+    seasonsIn: number[],
+    force = false,
+  ): Promise<BatchSummary> {
+    const leagues = [...new Set(leaguesIn)];
+    const seasons = [...new Set(seasonsIn)];
+    const estimated = await this.planBatch(leagues, seasons, force);
+
+    const remainingBefore = await this.apiFootball.getRemainingToday();
+    if (estimated.total > remainingBefore) {
+      const missing = estimated.total - remainingBefore;
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Solicitudes insuficientes',
+        message: `El lote necesita ${estimated.total} solicitudes y quedan ${remainingBefore} hoy; faltan ${missing}.`,
+        needed: estimated.total,
+        remaining: remainingBefore,
+        missing,
+        estimated,
+      });
+    }
+
+    this.logger.log(
+      `Lote: ${leagues.length} ligas x ${seasons.length} temporadas, ${estimated.total} solicitudes estimadas, ${remainingBefore} disponibles`,
+    );
+    const callsBefore = this.apiFootball.realRequestCount;
+    const results: BatchItemResult[] = [];
+
+    for (const league of leagues) {
+      let skipReason: string | null = null;
+      for (const [i, season] of seasons.entries()) {
+        if (skipReason) {
+          results.push({ league, season, status: 'error', error: skipReason });
+          continue;
+        }
+        try {
+          const summary = await this.ingestFixtures(
+            league,
+            season,
+            force,
+            force && i === 0,
+          );
+          results.push({ league, season, status: 'ok', summary });
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          this.logger.error(`Lote ${league}/${season} falló: ${error}`);
+          results.push({ league, season, status: 'error', error });
+          // Si /leagues no quedó en caché, las demás temporadas volverían a pedirla y a fallar.
+          const leagueCached = await this.apiFootball.isLeagueCached(
+            league,
+            CACHE_MAX_AGE_HOURS,
+          );
+          if (!leagueCached) {
+            skipReason = `Omitida: falló /leagues para la liga ${league} (${error})`;
+          }
+        }
+      }
+    }
+
+    let remainingAfter: number | null = null;
+    try {
+      remainingAfter = await this.apiFootball.getRemainingToday();
+    } catch (err) {
+      this.logger.warn(
+        `No se pudo leer /status al final del lote: ${String(err)}`,
+      );
+    }
+
+    const ok = results.filter((r) => r.status === 'ok').length;
+    const summary: BatchSummary = {
+      leagues,
+      seasons,
+      force,
+      apiRequests: {
+        estimated,
+        spent: this.apiFootball.realRequestCount - callsBefore,
+        remainingBefore,
+        remainingAfter,
+      },
+      ok,
+      failed: results.length - ok,
+      results,
+    };
+    this.logger.log(
+      `Lote terminado: ${ok} bien, ${summary.failed} con error, ${summary.apiRequests.spent} solicitudes gastadas`,
     );
     return summary;
   }

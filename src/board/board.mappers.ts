@@ -11,8 +11,12 @@ import {
 
 const OUTCOMES: OutcomeKey[] = ['home', 'draw', 'away'];
 
-/** Abreviaturas de Liga MX por nombre de API-Football; los demás usan las 3 primeras letras. */
+/**
+ * Abreviaturas fijas por nombre de API-Football. Los demás usan las 3 primeras
+ * letras sin el prefijo del club; aquí van los que así chocarían o se leen mal.
+ */
 const SHORT_NAMES: Record<string, string> = {
+  // Liga MX
   'Atletico San Luis': 'ASL',
   'CF Pachuca': 'PAC',
   'Club America': 'AME',
@@ -25,16 +29,33 @@ const SHORT_NAMES: Record<string, string> = {
   'Santos Laguna': 'SAN',
   'Tigres UANL': 'TIG',
   'U.N.A.M. - Pumas': 'PUM',
+  // Europa
+  'Manchester City': 'MCI',
+  'Manchester United': 'MUN',
+  'Bayer Leverkusen': 'LEV',
+  'Paris Saint Germain': 'PSG',
 };
+
+/** Prefijos de club que no sirven para distinguir equipos (Real Madrid → MAD). */
+const CLUB_PREFIX =
+  /^(?:\d+\.?|Club|CF|FC|CD|AC|AS|SS|SSC|US|OGC|RC|SC|SV|TSG|VfB|VfL|RB|Real|Borussia|Olympique|Stade|Racing)\s+/i;
 
 export function shortName(name: string): string {
   if (SHORT_NAMES[name]) return SHORT_NAMES[name];
-  const letters = name
+  let rest = name
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
-    .replace(/^(Club|CF|FC|CD)\s+/i, '')
-    .replace(/[^A-Za-z]/g, '');
-  return letters.slice(0, 3).toUpperCase();
+    .trim();
+  // Se quitan prefijos mientras quede al menos una palabra con letras.
+  for (let m = CLUB_PREFIX.exec(rest); m; m = CLUB_PREFIX.exec(rest)) {
+    const next = rest.slice(m[0].length);
+    if (!/[A-Za-z]/.test(next)) break;
+    rest = next;
+  }
+  return rest
+    .replace(/[^A-Za-z]/g, '')
+    .slice(0, 3)
+    .toUpperCase();
 }
 
 export function toCompetitor(team: Team): Competitor {

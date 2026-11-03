@@ -11,7 +11,8 @@ const STAGES: Record<string, string> = {
 /**
  * Ronda de API-Football en español:
  * "Apertura - 12" → "Apertura · Jornada 12",
- * "Clausura - Semi-finals" → "Clausura · Semifinales".
+ * "Clausura - Semi-finals" → "Clausura · Semifinales",
+ * "Regular Season - 12" (ligas europeas) → "Jornada 12".
  * Si no la reconoce, la devuelve igual.
  */
 export function translateRound(round: string): string {
@@ -20,7 +21,12 @@ export function translateRound(round: string): string {
   if (!match) return translateStage(raw) ?? raw;
 
   const [, phase, rest] = match;
-  if (/^\d+$/.test(rest)) return `${phase} · Jornada ${Number(rest)}`;
+  // Las ligas de temporada única no tienen torneo: la fase "Regular Season" se omite.
+  const singleTable = /^regular\s+season$/i.test(phase);
+  if (/^\d+$/.test(rest)) {
+    const jornada = `Jornada ${Number(rest)}`;
+    return singleTable ? jornada : `${phase} · ${jornada}`;
+  }
   const stage = translateStage(rest);
   return stage ? `${phase} · ${stage}` : raw;
 }

@@ -20,6 +20,16 @@ describe('translateRound', () => {
     expect(translateRound(raw)).toBe(expected);
   });
 
+  it.each([
+    ['Regular Season - 12', 'Jornada 12'],
+    ['Regular Season - 1', 'Jornada 1'],
+    ['Regular Season - 38', 'Jornada 38'],
+    ['Regular Season - 07', 'Jornada 7'],
+    ['  regular season -  34 ', 'Jornada 34'],
+  ])('ligas europeas: %s → %s', (raw, expected) => {
+    expect(translateRound(raw)).toBe(expected);
+  });
+
   it('reconoce las fases sin importar mayúsculas ni espacios de más', () => {
     expect(translateRound('  Apertura -  semi-finals ')).toBe(
       'Apertura · Semifinales',
