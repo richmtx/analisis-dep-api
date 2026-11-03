@@ -66,8 +66,20 @@ export interface ModelPredictionsResponse {
   errors: ModelPredictionError[];
 }
 
+/** Liga con modelo cargado, dentro de GET /health. */
+export interface ModelSupportedLeague {
+  api_football_id: number;
+  name: string;
+  /** Versión de los parámetros de esa liga; es la que trae cada predicción. */
+  model_version: string;
+  market: boolean;
+}
+
 /** GET /health (solo los campos que usa el backend). */
 export interface ModelHealthResponse {
   status: 'ok' | 'degraded';
+  /** Versión de Liga MX. */
   model_version: string | null;
+  /** Falta en versiones del servicio anteriores a las ligas europeas. */
+  supported_leagues?: ModelSupportedLeague[];
 }

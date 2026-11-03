@@ -52,7 +52,7 @@ export interface DailyBoard {
   events: SportEvent[];
   /** Extra: false si el servicio de modelos no respondió. */
   modelAvailable: boolean;
-  /** Extra. */
+  /** Extra: versión del modelo de la liga; null si no hay modelo para ella o no respondió. */
   modelVersion: string | null;
   /** Extra: por qué no está disponible el modelo. */
   modelUnavailableReason: string | null;
@@ -92,8 +92,8 @@ export interface EventAnalysis {
   probabilities: OutcomeProbability[];
   /** Extra: probabilidades de Elo (modelo secundario). */
   elo: { home: number; draw: number; away: number } | null;
-  /** Extra. */
-  modelVersion: string;
+  /** Extra: null si no hay modelo para la liga del partido. */
+  modelVersion: string | null;
   /** Extra: si el servicio respondió pero no pudo predecir este partido. */
   modelError: ModelIssue | null;
 }

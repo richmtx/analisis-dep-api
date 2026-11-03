@@ -26,7 +26,10 @@ export class AnalysisService {
 
   /** Análisis de un partido por id interno. 503 si el servicio de modelos no responde. */
   async getAnalysis(id: number): Promise<EventAnalysis> {
-    const fixture = await this.fixtures.findOne({ where: { id } });
+    const fixture = await this.fixtures.findOne({
+      where: { id },
+      relations: { competition: true },
+    });
     if (!fixture) {
       throw new NotFoundException(`No existe el partido con id ${id}.`);
     }
@@ -75,7 +78,8 @@ export class AnalysisService {
       weather: null,
       probabilities: outcomeProbabilities(p),
       elo: p ? p.elo : null,
-      modelVersion: result.modelVersion,
+      modelVersion:
+        result.modelVersions.get(fixture.competition.apiFootballId) ?? null,
       modelError: error ? { code: error.code, message: error.message } : null,
     };
   }

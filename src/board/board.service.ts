@@ -20,7 +20,10 @@ export class BoardService {
     private readonly predictions: PredictionsService,
   ) {}
 
-  /** Cartelera del día (hora de México). Si el modelo no responde, igual devuelve los partidos. */
+  /**
+   * Cartelera del día (hora de México). Si el modelo no responde o no tiene
+   * modelo para la liga, igual devuelve los partidos con probabilidades en null.
+   */
   async getBoard({ league, date }: BoardQuery): Promise<DailyBoard> {
     const competition = await this.competitions.findOne({
       where: { apiFootballId: league },
@@ -69,7 +72,9 @@ export class BoardService {
       ).toISOString(),
       events,
       modelAvailable: result.available,
-      modelVersion: result.available ? result.modelVersion : null,
+      modelVersion: result.available
+        ? (result.modelVersions.get(competition.apiFootballId) ?? null)
+        : null,
       modelUnavailableReason: result.available ? null : result.reason,
     };
   }

@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { Competition } from '../football/entities/competition.entity';
+import { Fixture } from '../football/entities/fixture.entity';
+import { FINISHED_STATUSES } from '../football/fixture-status';
+import { PreMatchPrediction } from './entities/pre-match-prediction.entity';
 import { Prediction } from './entities/prediction.entity';
 import {
   MAX_FIXTURES_PER_CALL,
@@ -8,12 +12,17 @@ import {
   ModelServiceUnavailableError,
 } from './model-service.client';
 import { ModelPrediction, ModelPredictionError } from './model-service.types';
+import { canReuseSaved, isPreMatch } from './reuse-rules';
 
 /** Lo mínimo que se necesita de un partido para pedir su predicción. */
 export interface FixtureRef {
   /** Id interno (fixtures.id). */
   id: number;
   apiFootballId: number;
+  /** Id interno (competitions.id). */
+  competitionId: number;
+  statusShort: string;
+  kickoffAt: Date;
 }
 
 export interface StoredPrediction {
@@ -24,10 +33,11 @@ export interface StoredPrediction {
 export type PredictionsResult =
   | {
       available: true;
-      modelVersion: string;
+      /** Versión vigente de cada liga con modelo, por id de API-Football. */
+      modelVersions: Map<number, string>;
       /** Por id interno del partido. */
       predictions: Map<number, StoredPrediction>;
-      /** Partidos que el servicio no pudo predecir, por id interno. */
+      /** Partidos que no tienen predicción (incluye ligas sin modelo), por id interno. */
       errors: Map<number, ModelPredictionError>;
     }
   | { available: false; reason: string };
@@ -40,12 +50,20 @@ export class PredictionsService {
     private readonly client: ModelServiceClient,
     @InjectRepository(Prediction)
     private readonly repo: Repository<Prediction>,
+    @InjectRepository(PreMatchPrediction)
+    private readonly preMatch: Repository<PreMatchPrediction>,
+    @InjectRepository(Competition)
+    private readonly competitions: Repository<Competition>,
+    @InjectRepository(Fixture)
+    private readonly fixtures: Repository<Fixture>,
   ) {}
 
   /**
-   * Predicciones de la versión actual del modelo. Usa las guardadas en la tabla
-   * predictions y solo pide al servicio las que faltan. Nunca lanza por fallas del
-   * servicio: devuelve available: false con el motivo.
+   * Predicciones con la versión actual del modelo de la liga de cada partido. Usa
+   * las guardadas en la tabla predictions cuando siguen vigentes (reuse-rules.ts)
+   * y solo pide al servicio las demás. Los partidos de ligas sin modelo no se
+   * piden: vuelven en errors como unsupported_competition. Nunca lanza por fallas
+   * del servicio: devuelve available: false con el motivo.
    */
   async getForFixtures(fixtures: FixtureRef[]): Promise<PredictionsResult> {
     try {
@@ -60,55 +78,151 @@ export class PredictionsService {
   }
 
   private async load(fixtures: FixtureRef[]): Promise<PredictionsResult> {
-    const modelVersion = await this.client.getModelVersion();
+    const modelVersions = await this.client.getModelVersions();
     const predictions = new Map<number, StoredPrediction>();
     const errors = new Map<number, ModelPredictionError>();
-    if (!fixtures.length) {
-      return { available: true, modelVersion, predictions, errors };
-    }
+    const result = {
+      available: true as const,
+      modelVersions,
+      predictions,
+      errors,
+    };
+    if (!fixtures.length) return result;
 
-    const saved = await this.repo.find({
-      where: { fixtureId: In(fixtures.map((f) => f.id)), modelVersion },
-    });
+    // Versión que corresponde a cada partido según su liga.
+    const leagueOf = await this.leagueApiIds(fixtures);
+    const versionOf = new Map<number, string>();
+    const supported: FixtureRef[] = [];
+    for (const f of fixtures) {
+      const leagueId = leagueOf.get(f.competitionId);
+      const version =
+        leagueId === undefined ? undefined : modelVersions.get(leagueId);
+      if (version === undefined) {
+        errors.set(f.id, {
+          fixture_id: f.apiFootballId,
+          code: 'unsupported_competition',
+          message: `El servicio de modelos no tiene modelo para la liga ${leagueId ?? '?'}; solo para ${[...modelVersions.keys()].join(', ')}.`,
+        });
+        continue;
+      }
+      versionOf.set(f.id, version);
+      supported.push(f);
+    }
+    if (!supported.length) return result;
+
+    const [saved, latestResults] = await Promise.all([
+      this.repo.find({
+        where: { fixtureId: In(supported.map((f) => f.id)) },
+      }),
+      this.latestResultAt([...new Set(supported.map((f) => f.competitionId))]),
+    ]);
+    const savedOf = new Map<number, Prediction>();
     for (const p of saved) {
-      predictions.set(p.fixtureId, {
-        prediction: p.response,
-        computedAt: p.computedAt,
-      });
+      if (p.modelVersion === versionOf.get(p.fixtureId)) {
+        savedOf.set(p.fixtureId, p);
+      }
     }
 
-    const missing = fixtures.filter((f) => !predictions.has(f.id));
-    const byApiId = new Map(missing.map((f) => [f.apiFootballId, f.id]));
-    for (let i = 0; i < missing.length; i += MAX_FIXTURES_PER_CALL) {
-      const chunk = missing.slice(i, i + MAX_FIXTURES_PER_CALL);
-      const res = await this.client.predict(chunk.map((f) => f.apiFootballId));
+    const toRequest: FixtureRef[] = [];
+    for (const f of supported) {
+      const s = savedOf.get(f.id);
+      const latest = latestResults.get(f.competitionId) ?? null;
+      if (s && canReuseSaved(f, s.computedAt, latest)) {
+        predictions.set(f.id, {
+          prediction: s.response,
+          computedAt: s.computedAt,
+        });
+      } else {
+        toRequest.push(f);
+      }
+    }
+
+    const byApiId = new Map(toRequest.map((f) => [f.apiFootballId, f]));
+    for (let i = 0; i < toRequest.length; i += MAX_FIXTURES_PER_CALL) {
+      const chunk = toRequest.slice(i, i + MAX_FIXTURES_PER_CALL);
+      // Se toma antes de pedir: un resultado que llegue mientras el servicio
+      // calcula queda después de computedAt y provoca otra predicción.
       const computedAt = new Date();
+      const res = await this.client.predict(chunk.map((f) => f.apiFootballId));
       const rows: Partial<Prediction>[] = [];
+      const preMatchRows: Partial<PreMatchPrediction>[] = [];
 
       for (const p of res.predictions) {
-        const fixtureId = byApiId.get(p.fixture_id);
-        if (fixtureId === undefined) continue;
-        predictions.set(fixtureId, { prediction: p, computedAt });
-        rows.push({
-          fixtureId,
+        const fixture = byApiId.get(p.fixture_id);
+        if (!fixture) continue;
+        predictions.set(fixture.id, { prediction: p, computedAt });
+        const row = {
+          fixtureId: fixture.id,
           modelVersion: p.model_version,
           response: p,
           computedAt,
-        });
+        };
+        rows.push(row);
+        if (isPreMatch(fixture, computedAt)) {
+          preMatchRows.push({ ...row, kickoffAt: fixture.kickoffAt });
+        }
       }
       for (const e of res.errors) {
-        const fixtureId = byApiId.get(e.fixture_id);
-        if (fixtureId !== undefined) errors.set(fixtureId, e);
+        const fixture = byApiId.get(e.fixture_id);
+        if (fixture) errors.set(fixture.id, e);
       }
-      // upsert: si otro pedido simultáneo ya la guardó, no falla por la llave única.
+      // upsert: reemplaza la predicción vencida y no falla si otro pedido
+      // simultáneo ya la guardó.
       if (rows.length) {
         await this.repo.upsert(rows, ['fixtureId', 'modelVersion']);
       }
+      // INSERT IGNORE: solo entra la primera predicción previa de cada partido.
+      if (preMatchRows.length) {
+        await this.preMatch
+          .createQueryBuilder()
+          .insert()
+          .values(preMatchRows)
+          .orIgnore()
+          .execute();
+      }
       this.logger.log(
-        `Servicio de modelos: ${res.predictions.length} predicciones nuevas, ${res.errors.length} errores (${modelVersion})`,
+        `Servicio de modelos: ${res.predictions.length} predicciones nuevas, ${res.errors.length} errores`,
       );
     }
 
-    return { available: true, modelVersion, predictions, errors };
+    return result;
   }
+
+  /** competitions.id → id de la liga en API-Football. */
+  private async leagueApiIds(
+    fixtures: FixtureRef[],
+  ): Promise<Map<number, number>> {
+    const ids = [...new Set(fixtures.map((f) => f.competitionId))];
+    const rows = await this.competitions.find({
+      select: { id: true, apiFootballId: true },
+      where: { id: In(ids) },
+    });
+    return new Map(rows.map((c) => [c.id, c.apiFootballId]));
+  }
+
+  /** Por competitions.id: cuándo se guardó el último resultado (partido terminado). */
+  private async latestResultAt(
+    competitionIds: number[],
+  ): Promise<Map<number, Date>> {
+    const rows = await this.fixtures
+      .createQueryBuilder('f')
+      .select('f.competitionId', 'competitionId')
+      .addSelect('MAX(f.updatedAt)', 'latest')
+      .where('f.competitionId IN (:...ids)', { ids: competitionIds })
+      .andWhere('f.statusShort IN (:...statuses)', {
+        statuses: [...FINISHED_STATUSES],
+      })
+      .groupBy('f.competitionId')
+      .getRawMany<{ competitionId: number; latest: Date | string | null }>();
+    const out = new Map<number, Date>();
+    for (const r of rows) {
+      if (r.latest) out.set(Number(r.competitionId), utcDate(r.latest));
+    }
+    return out;
+  }
+}
+
+/** mysql2 devuelve Date; si llega como texto 'YYYY-MM-DD HH:MM:SS', está en UTC. */
+function utcDate(v: Date | string): Date {
+  return v instanceof Date ? v : new Date(`${v.replace(' ', 'T')}Z`);
 }

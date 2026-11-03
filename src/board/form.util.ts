@@ -1,8 +1,9 @@
+import { FINISHED_STATUSES } from '../football/fixture-status';
+
+export { FINISHED_STATUSES };
+
 /** Resultado de un partido pasado: W = ganó, D = empató, L = perdió. */
 export type FormResult = 'W' | 'D' | 'L';
-
-/** Estados de partido terminado en API-Football. */
-export const FINISHED_STATUSES = ['FT', 'AET', 'PEN'] as const;
 
 export const FORM_LENGTH = 5;
 

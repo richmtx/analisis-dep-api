@@ -7,6 +7,8 @@ import {
   ModelPredictionsResponse,
 } from './model-service.types';
 
+const LIGA_MX_API_ID = 262;
+
 /** Máximo de partidos por llamada que acepta POST /predictions. */
 export const MAX_FIXTURES_PER_CALL = 50;
 
@@ -18,17 +20,29 @@ export class ModelServiceUnavailableError extends Error {}
 export class ModelServiceClient {
   constructor(private readonly http: HttpService) {}
 
-  /** Versión de los parámetros con los que predice el servicio ahora. */
-  async getModelVersion(): Promise<string> {
+  /**
+   * Versión de los parámetros con los que predice el servicio ahora, por id de
+   * liga en API-Football. Las ligas que no aparecen no tienen modelo.
+   */
+  async getModelVersions(): Promise<Map<number, string>> {
     const data = await this.call(() =>
       this.http.get<ModelHealthResponse>('/health', { timeout: 5000 }),
     );
-    if (!data.model_version) {
+    const versions = new Map<number, string>();
+    if (data.supported_leagues) {
+      for (const l of data.supported_leagues) {
+        versions.set(l.api_football_id, l.model_version);
+      }
+    } else if (data.model_version) {
+      // Servicio anterior a las ligas europeas: solo Liga MX.
+      versions.set(LIGA_MX_API_ID, data.model_version);
+    }
+    if (!versions.size) {
       throw new ModelServiceUnavailableError(
-        'El servicio de modelos no tiene parámetros cargados (falta reports/params.json).',
+        'El servicio de modelos no tiene parámetros cargados para ninguna liga (faltan reports/params.json y reports/params-europe.json).',
       );
     }
-    return data.model_version;
+    return versions;
   }
 
   /** POST /predictions con ids de API-Football (máximo 50). */
