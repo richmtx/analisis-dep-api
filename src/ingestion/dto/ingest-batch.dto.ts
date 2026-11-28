@@ -22,7 +22,7 @@ export class IngestBatchDto {
   })
   leagues: number[];
 
-  /** Años de inicio de temporada. El plan gratuito solo permite 2022-2024. */
+  /** Años de inicio de temporada. Las disponibles dependen del plan de API-Football; ingestFixtures valida contra GET /leagues. */
   @IsArray()
   @ArrayNotEmpty()
   @ArrayMaxSize(10)

@@ -16,6 +16,11 @@ export const databaseConfig = registerAs('database', () => ({
 export const apiFootballConfig = registerAs('apiFootball', () => ({
   key: process.env.API_FOOTBALL_KEY ?? '',
   url: process.env.API_FOOTBALL_URL ?? 'https://v3.football.api-sports.io',
+  /** Solicitudes por minuto que se permite el cliente (el plan Pro admite 300). */
+  rateLimitPerMinute: parseInt(
+    process.env.API_FOOTBALL_RATE_LIMIT_PER_MINUTE || '10',
+    10,
+  ),
 }));
 
 export const modelServiceConfig = registerAs('modelService', () => ({

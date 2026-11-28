@@ -1,9 +1,11 @@
 import { HttpService } from '@nestjs/axios';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { AxiosResponse, isAxiosError } from 'axios';
 import { firstValueFrom } from 'rxjs';
 import { MoreThan, Repository } from 'typeorm';
+import { ApiFootballConfig } from '../config/configuration';
 import { ApiFootballStatus, ApiStatusEnvelope } from './api-football.types';
 import { ApiRawResponse } from './entities/api-raw-response.entity';
 import {
@@ -14,8 +16,6 @@ import {
 
 type Params = Record<string, string | number>;
 
-/** El plan gratuito permite 10 solicitudes por minuto. */
-const REQUESTS_PER_MINUTE = 10;
 const MINUTE_MS = 60_000;
 
 const leagueQuery = (leagueId: number) =>
@@ -61,12 +61,21 @@ export class ApiFootballService {
   private realRequests = 0;
   /** Último x-ratelimit-requests-remaining recibido; el límite diario se reinicia a las 00:00 UTC. */
   private lastHeaderRemaining: { value: number; utcDay: string } | null = null;
+  /** Límite propio por minuto (API_FOOTBALL_RATE_LIMIT_PER_MINUTE), por debajo del del plan. */
+  private readonly requestsPerMinute: number;
 
   constructor(
     private readonly http: HttpService,
     @InjectRepository(ApiRawResponse)
     private readonly rawResponses: Repository<ApiRawResponse>,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.requestsPerMinute =
+      config.getOrThrow<ApiFootballConfig>('apiFootball').rateLimitPerMinute;
+    this.logger.log(
+      `Límite configurado: ${this.requestsPerMinute} solicitudes por minuto`,
+    );
+  }
 
   /** Estado de la cuenta y consumo del día. Esta llamada no cuenta contra el límite. */
   async getStatus(): Promise<ApiFootballStatus> {
@@ -161,7 +170,7 @@ export class ApiFootballService {
   }
 
   /**
-   * Espera lo necesario para no pasar de REQUESTS_PER_MINUTE en una ventana de 60 s.
+   * Espera lo necesario para no pasar de requestsPerMinute en una ventana de 60 s.
    * Las llamadas se encolan para que dos pedidos simultáneos no se salten el límite.
    */
   private waitForSlot(): Promise<void> {
@@ -173,11 +182,11 @@ export class ApiFootballService {
       ) {
         this.recentCalls.shift();
       }
-      if (this.recentCalls.length >= REQUESTS_PER_MINUTE) {
+      if (this.recentCalls.length >= this.requestsPerMinute) {
         // Medio segundo de margen por diferencias de reloj con la API.
         const waitMs = this.recentCalls[0] + MINUTE_MS + 500 - now;
         this.logger.log(
-          `Límite de ${REQUESTS_PER_MINUTE} solicitudes por minuto: esperando ${Math.ceil(waitMs / 1000)} s`,
+          `Límite de ${this.requestsPerMinute} solicitudes por minuto: esperando ${Math.ceil(waitMs / 1000)} s`,
         );
         await new Promise((r) => setTimeout(r, waitMs));
         this.recentCalls.shift();

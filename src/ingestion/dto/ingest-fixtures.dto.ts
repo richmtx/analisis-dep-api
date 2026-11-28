@@ -6,7 +6,7 @@ export class IngestFixturesDto {
   @Min(1)
   league: number;
 
-  /** Año de inicio de la temporada. El plan gratuito solo permite 2022-2024. */
+  /** Año de inicio de la temporada. Las disponibles dependen del plan de API-Football; ingestFixtures valida contra GET /leagues. */
   @IsInt()
   @Min(1900)
   @Max(2100)
