@@ -1,3 +1,4 @@
+import type { JournalGroup } from './journal-groups';
 import type {
   Competitor,
   FixtureStatusView,
@@ -62,10 +63,16 @@ export interface JournalEntry {
 }
 
 export interface JournalPage {
-  filters: { league: number | null; season: number | null };
+  filters: {
+    league: number | null;
+    season: number | null;
+    group: JournalGroup | null;
+  };
+  /** Cubre todo lo filtrado por liga y temporada, sin importar group. */
   summary: JournalSummary;
   page: number;
   pageSize: number;
+  /** Pronósticos del grupo pedido (o todos, sin group). */
   total: number;
   totalPages: number;
   /** Del partido más reciente al más antiguo. */

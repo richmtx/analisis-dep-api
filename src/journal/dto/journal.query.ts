@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
 import { SUPPORTED_LEAGUE_IDS } from '../../football/leagues.catalog';
+import { JOURNAL_GROUPS, type JournalGroup } from '../journal-groups';
 
 export class JournalQuery {
   /** Id de la liga en API-Football; sin él, todas las ligas. */
@@ -19,6 +20,17 @@ export class JournalQuery {
   @Min(1900)
   @Max(2100)
   season?: number;
+
+  /**
+   * upcoming: pendientes, del más próximo al más lejano (aplazados al final).
+   * finished: terminados y excluidos, del más reciente al más antiguo.
+   * Sin group: todos, del más reciente al más antiguo.
+   */
+  @IsOptional()
+  @IsIn(JOURNAL_GROUPS, {
+    message: `group debe ser uno de: ${JOURNAL_GROUPS.join(', ')}`,
+  })
+  group?: JournalGroup;
 
   @IsOptional()
   @Type(() => Number)

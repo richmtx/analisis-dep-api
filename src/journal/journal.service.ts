@@ -9,6 +9,7 @@ import { roundPhase, seasonLabel } from '../football/season-label';
 import { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { JournalQuery } from './dto/journal.query';
+import { selectGroup } from './journal-groups';
 import {
   comparisonSnapshot,
   matchMetrics,
@@ -59,13 +60,9 @@ export class JournalService {
       this.phasesBySeason(forecasts),
       this.snapshotsByFixture(forecasts),
     ]);
-    const entries = forecasts
-      .map((p) => this.toEntry(p, phases, snapshots.get(p.fixtureId) ?? []))
-      .sort(
-        (a, b) =>
-          b.kickoffAt.localeCompare(a.kickoffAt) ||
-          Number(b.fixtureId) - Number(a.fixtureId),
-      );
+    const entries = forecasts.map((p) =>
+      this.toEntry(p, phases, snapshots.get(p.fixtureId) ?? []),
+    );
 
     const summary = summarize(
       entries.map((e) => ({
@@ -75,16 +72,21 @@ export class JournalService {
         group: e.metricsGroup,
       })),
     );
-    const total = entries.length;
+    const selected = selectGroup(entries, q.group);
+    const total = selected.length;
     const start = (q.page - 1) * q.pageSize;
     return {
-      filters: { league: q.league ?? null, season: q.season ?? null },
+      filters: {
+        league: q.league ?? null,
+        season: q.season ?? null,
+        group: q.group ?? null,
+      },
       summary,
       page: q.page,
       pageSize: q.pageSize,
       total,
       totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
-      items: entries.slice(start, start + q.pageSize),
+      items: selected.slice(start, start + q.pageSize),
     };
   }
 
