@@ -32,6 +32,10 @@ export function buildTypeOrmOptions(db: DatabaseConfig): DataSourceOptions {
     database: db.name,
     charset: 'utf8mb4',
     timezone: 'Z',
+    // Las columnas DATE (seasons.start_date/end_date) llegan como texto
+    // 'YYYY-MM-DD'. Si llegan como Date, TypeORM las vuelve a texto con la zona
+    // local del proceso y en México quedan un día antes.
+    dateStrings: ['DATE'],
     synchronize: false,
     migrationsRun: false,
     entities: [join(__dirname, '..', '**', '*.entity.{ts,js}')],

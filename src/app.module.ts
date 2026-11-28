@@ -7,6 +7,7 @@ import { DatabaseModule } from './database/database.module';
 import { FootballModule } from './football/football.module';
 import { HealthModule } from './health/health.module';
 import { IngestionModule } from './ingestion/ingestion.module';
+import { JournalModule } from './journal/journal.module';
 import { PredictionsModule } from './predictions/predictions.module';
 import { SyncModule } from './sync/sync.module';
 
@@ -20,6 +21,7 @@ import { SyncModule } from './sync/sync.module';
     IngestionModule,
     PredictionsModule,
     BoardModule,
+    JournalModule,
     ScheduleModule.forRoot(),
     SyncModule,
   ],

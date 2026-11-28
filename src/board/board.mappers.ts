@@ -1,4 +1,5 @@
 import { Fixture } from '../football/entities/fixture.entity';
+import { describeStatus } from '../football/fixture-status';
 import { Team } from '../football/entities/team.entity';
 import type { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import {
@@ -11,6 +12,7 @@ import {
   ModelIssue,
   OutcomeKey,
   OutcomeProbability,
+  ScoreView,
   SportEvent,
 } from './board.types';
 
@@ -141,11 +143,28 @@ export function outcomeProbabilities(
   }));
 }
 
+const pair = (home: number | null, away: number | null) =>
+  home !== null && away !== null ? { home, away } : null;
+
+/** Marcador del partido; null si todavía no tiene goles registrados. */
+export function scoreOf(f: Fixture): ScoreView | null {
+  if (f.homeGoals === null || f.awayGoals === null) return null;
+  return {
+    home: f.homeGoals,
+    away: f.awayGoals,
+    halftime: pair(f.halftimeHome, f.halftimeAway),
+    fulltime: pair(f.fulltimeHome, f.fulltimeAway),
+    extratime: pair(f.extratimeHome, f.extratimeAway),
+    penalties: pair(f.penaltyHome, f.penaltyAway),
+  };
+}
+
 export function toSportEvent(
   f: Fixture,
   prediction: ModelPrediction | null,
   modelError: ModelIssue | null,
   market: MarketView | null,
+  hasPreMatchPrediction: boolean | null = null,
 ): SportEvent {
   return {
     id: String(f.id),
@@ -159,5 +178,8 @@ export function toSportEvent(
     probabilities: outcomeProbabilities(prediction, market),
     marketSource: market?.source ?? null,
     modelError,
+    status: describeStatus(f.statusShort),
+    score: scoreOf(f),
+    hasPreMatchPrediction,
   };
 }

@@ -1,5 +1,5 @@
 import { isNotStarted } from '../football/fixture-status';
-import { utcRangeForLocalDay } from '../football/timezone.util';
+import { localDateOf, utcRangeForLocalDay } from '../football/timezone.util';
 
 const HOUR_MS = 3_600_000;
 
@@ -65,17 +65,6 @@ export function delayUntilNextRun(
   return Math.max(0, lastSuccessAt.getTime() + intervalMs - now.getTime());
 }
 
-/** YYYY-MM-DD del día local de `at` en la zona dada. */
-function localDate(at: Date, timeZone: string): string {
-  // en-CA da el formato YYYY-MM-DD.
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at);
-}
-
 function shiftDate(date: string, days: number): string {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
@@ -90,7 +79,7 @@ function slotOf(date: string, hour: number, timeZone: string): Date {
 
 /** La última vez que tocó la tarea diaria (a esa hora local), en o antes de `now`. */
 export function lastDailySlot(now: Date, hour: number, timeZone: string): Date {
-  const today = localDate(now, timeZone);
+  const today = localDateOf(now, timeZone);
   const slot = slotOf(today, hour, timeZone);
   return slot.getTime() <= now.getTime()
     ? slot
@@ -99,7 +88,7 @@ export function lastDailySlot(now: Date, hour: number, timeZone: string): Date {
 
 /** La siguiente vez que toca la tarea diaria, estrictamente después de `now`. */
 export function nextDailySlot(now: Date, hour: number, timeZone: string): Date {
-  const today = localDate(now, timeZone);
+  const today = localDateOf(now, timeZone);
   const slot = slotOf(today, hour, timeZone);
   return slot.getTime() > now.getTime()
     ? slot

@@ -3,7 +3,11 @@
  * (../analisis-dep/src/app/core/models). Los campos marcados como "extra" no
  * existen allá; el resto coincide nombre por nombre.
  */
+import type { FixtureStatusView } from '../football/fixture-status';
+import type { SeasonRef } from '../football/seasons.service';
 import type { FormResult } from './form.util';
+
+export type { FixtureStatusView, SeasonRef };
 
 export type OutcomeKey = 'home' | 'draw' | 'away';
 
@@ -50,6 +54,23 @@ export interface ModelIssue {
   message: string;
 }
 
+export interface GoalsPair {
+  home: number;
+  away: number;
+}
+
+/** Extra: marcador; solo existe si el partido ya empezó. */
+export interface ScoreView {
+  /** Goles totales (incluye tiempo extra, no penales). */
+  home: number;
+  away: number;
+  halftime: GoalsPair | null;
+  /** Al minuto 90; es el que decide local/empate/visitante en los pronósticos. */
+  fulltime: GoalsPair | null;
+  extratime: GoalsPair | null;
+  penalties: GoalsPair | null;
+}
+
 export interface SportEvent {
   /** Id interno del partido (fixtures.id); es el que recibe /fixtures/:id/analysis. */
   id: string;
@@ -65,6 +86,15 @@ export interface SportEvent {
   marketSource: MarketSource | null;
   /** Extra: null si hay predicción o si el modelo entero no está disponible. */
   modelError: ModelIssue | null;
+  /** Extra: por jugar, en juego, terminado, suspendido… */
+  status: FixtureStatusView;
+  /** Extra: null si el partido no ha empezado. */
+  score: ScoreView | null;
+  /**
+   * Extra: true si hay pronóstico previo en la bitácora (pre_match_predictions).
+   * null en temporadas pasadas.
+   */
+  hasPreMatchPrediction: boolean | null;
 }
 
 export interface DailyBoard {
@@ -80,6 +110,10 @@ export interface DailyBoard {
   modelVersion: string | null;
   /** Extra: por qué no está disponible el modelo. */
   modelUnavailableReason: string | null;
+  /** Extra: temporada a la que pertenece la fecha; null si cae entre temporadas. */
+  season: SeasonRef | null;
+  /** Extra: true si la fecha pertenece a la temporada actual. */
+  isCurrentSeason: boolean;
 }
 
 export interface ExpectedScore {

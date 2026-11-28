@@ -1,10 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
+import { SeasonsService } from '../football/seasons.service';
 import { MEXICO_TZ, utcRangeForLocalDay } from '../football/timezone.util';
 import { OddsService } from '../odds/odds.service';
+import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { ModelPrediction } from '../predictions/model-service.types';
 import { PredictionsService } from '../predictions/predictions.service';
 import { resolveMarket, toSportEvent } from './board.mappers';
@@ -21,6 +23,9 @@ export class BoardService {
     private readonly fixtures: Repository<Fixture>,
     private readonly predictions: PredictionsService,
     private readonly odds: OddsService,
+    private readonly seasons: SeasonsService,
+    @InjectRepository(PreMatchPrediction)
+    private readonly preMatch: Repository<PreMatchPrediction>,
   ) {}
 
   /**
@@ -50,17 +55,37 @@ export class BoardService {
       .addOrderBy('f.id', 'ASC')
       .getMany();
 
-    const [result, snapshots] = await Promise.all([
+    const current = fixtures.filter((f) => f.season.isCurrent);
+    const [result, snapshots, season] = await Promise.all([
       this.predictions.getForFixtures(fixtures),
-      this.odds.latestBefore(fixtures.filter((f) => f.season.isCurrent)),
+      this.odds.latestBefore(current),
+      this.seasons.forBoardDate(
+        competition.apiFootballId,
+        competition.id,
+        date,
+        [...new Set(fixtures.map((f) => f.seasonId))],
+      ),
     ]);
+    // Después de getForFixtures: si acaba de guardar un pronóstico previo, ya cuenta.
+    const withPreMatch = new Set(
+      current.length
+        ? (
+            await this.preMatch.find({
+              select: { fixtureId: true },
+              where: { fixtureId: In(current.map((f) => f.id)) },
+            })
+          ).map((p) => p.fixtureId)
+        : [],
+    );
+    const preMatchOf = (f: Fixture) =>
+      f.season.isCurrent ? withPreMatch.has(f.id) : null;
     const marketOf = (f: Fixture, p: ModelPrediction | null) =>
       resolveMarket(f.season.isCurrent, p, snapshots.get(f.id) ?? null);
 
     const timestamps = fixtures.map((f) => f.updatedAt.getTime());
     const events = fixtures.map((f) => {
       if (!result.available) {
-        return toSportEvent(f, null, null, marketOf(f, null));
+        return toSportEvent(f, null, null, marketOf(f, null), preMatchOf(f));
       }
       const stored = result.predictions.get(f.id);
       if (stored) timestamps.push(stored.computedAt.getTime());
@@ -71,6 +96,7 @@ export class BoardService {
         prediction,
         error ? { code: error.code, message: error.message } : null,
         marketOf(f, prediction),
+        preMatchOf(f),
       );
     });
 
@@ -89,6 +115,8 @@ export class BoardService {
         ? (result.modelVersions.get(competition.apiFootballId) ?? null)
         : null,
       modelUnavailableReason: result.available ? null : result.reason,
+      season,
+      isCurrentSeason: season?.isCurrent ?? false,
     };
   }
 }

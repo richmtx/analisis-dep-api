@@ -1,0 +1,201 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { resolveMarket, scoreOf, toCompetitor } from '../board/board.mappers';
+import { translateRound } from '../board/round.util';
+import { describeStatus } from '../football/fixture-status';
+import { SUPPORTED_LEAGUES } from '../football/leagues.catalog';
+import { roundPhase, seasonLabel } from '../football/season-label';
+import { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
+import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
+import { JournalQuery } from './dto/journal.query';
+import {
+  comparisonSnapshot,
+  matchMetrics,
+  metricsGroup,
+  outcomeFromScore,
+  selectPreMatchForecasts,
+  summarize,
+} from './journal-metrics';
+import { JournalEntry, JournalPage } from './journal.types';
+
+@Injectable()
+export class JournalService {
+  constructor(
+    @InjectRepository(PreMatchPrediction)
+    private readonly preMatch: Repository<PreMatchPrediction>,
+    @InjectRepository(OddsSnapshot)
+    private readonly snapshots: Repository<OddsSnapshot>,
+  ) {}
+
+  /**
+   * Bitácora de pronósticos previos. Solo usa pre_match_predictions y, por si
+   * acaso, descarta cualquiera hecho en el inicio del partido o después.
+   * El resumen cubre todos los filtrados, no solo la página.
+   */
+  async list(q: JournalQuery): Promise<JournalPage> {
+    const qb = this.preMatch
+      .createQueryBuilder('p')
+      .innerJoinAndSelect('p.fixture', 'f')
+      .innerJoinAndSelect('f.competition', 'c')
+      .innerJoinAndSelect('f.season', 's')
+      .innerJoinAndSelect('f.homeTeam', 'home')
+      .innerJoinAndSelect('f.awayTeam', 'away')
+      .where('p.computedAt < f.kickoffAt');
+    if (q.league)
+      qb.andWhere('c.apiFootballId = :league', { league: q.league });
+    if (q.season) qb.andWhere('s.year = :season', { season: q.season });
+    const rows = await qb.getMany();
+
+    const forecasts = selectPreMatchForecasts(
+      rows.map((p) => ({
+        p,
+        computedAt: p.computedAt,
+        kickoffAt: p.fixture.kickoffAt,
+      })),
+    ).map((r) => r.p);
+
+    const [phases, snapshots] = await Promise.all([
+      this.phasesBySeason(forecasts),
+      this.snapshotsByFixture(forecasts),
+    ]);
+    const entries = forecasts
+      .map((p) => this.toEntry(p, phases, snapshots.get(p.fixtureId) ?? []))
+      .sort(
+        (a, b) =>
+          b.kickoffAt.localeCompare(a.kickoffAt) ||
+          Number(b.fixtureId) - Number(a.fixtureId),
+      );
+
+    const summary = summarize(
+      entries.map((e) => ({
+        model: e.model,
+        market: e.market,
+        outcome: e.result,
+        group: e.metricsGroup,
+      })),
+    );
+    const total = entries.length;
+    const start = (q.page - 1) * q.pageSize;
+    return {
+      filters: { league: q.league ?? null, season: q.season ?? null },
+      summary,
+      page: q.page,
+      pageSize: q.pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
+      items: entries.slice(start, start + q.pageSize),
+    };
+  }
+
+  private toEntry(
+    p: PreMatchPrediction,
+    phases: Map<number, string[]>,
+    snapshots: OddsSnapshot[],
+  ): JournalEntry {
+    const f = p.fixture;
+    const leagueId = f.competition.apiFootballId;
+    const dc = p.response.dixon_coles;
+    const model = { home: dc.home, draw: dc.draw, away: dc.away };
+    // Solo la captura guardada con el pronóstico: nunca el cierre ni una posterior.
+    // La última captura antes del inicio, aunque sea posterior al pronóstico.
+    const snap = comparisonSnapshot(snapshots, f.kickoffAt);
+    const m = snap ? resolveMarket(true, null, snap) : null;
+    const market =
+      m && snap
+        ? {
+            ...m.probabilities,
+            source: m.source,
+            snapshotId: snap.id,
+            capturedAfterForecast:
+              snap.capturedAt.getTime() > p.computedAt.getTime(),
+          }
+        : null;
+
+    const outcome = outcomeFromScore(f.fulltimeHome, f.fulltimeAway);
+    const group = metricsGroup(f.statusShort, outcome);
+    const result = group === 'finished' ? outcome : null;
+    const score = scoreOf(f);
+
+    return {
+      fixtureId: String(f.id),
+      kickoffAt: f.kickoffAt.toISOString(),
+      league: {
+        id: leagueId,
+        name:
+          SUPPORTED_LEAGUES.find((l) => l.apiFootballId === leagueId)?.name ??
+          f.competition.name,
+      },
+      season: {
+        year: f.season.year,
+        label: seasonLabel(leagueId, f.season.year, phases.get(f.seasonId)),
+      },
+      round: translateRound(f.round),
+      home: toCompetitor(f.homeTeam),
+      away: toCompetitor(f.awayTeam),
+      status: describeStatus(f.statusShort),
+      score: score
+        ? { home: score.home, away: score.away, fulltime: score.fulltime }
+        : null,
+      forecastAt: p.computedAt.toISOString(),
+      marketCapturedAt: snap ? snap.capturedAt.toISOString() : null,
+      forecastSnapshotId: p.oddsSnapshotId,
+      modelVersion: p.modelVersion,
+      model,
+      market,
+      result,
+      metricsGroup: group,
+      metrics:
+        result !== null
+          ? {
+              model: matchMetrics(model, result),
+              market: market ? matchMetrics(market, result) : null,
+            }
+          : null,
+    };
+  }
+
+  /**
+   * Capturas de cada partido hechas antes de su inicio (el filtro se repite en
+   * comparisonSnapshot).
+   */
+  private async snapshotsByFixture(
+    forecasts: PreMatchPrediction[],
+  ): Promise<Map<number, OddsSnapshot[]>> {
+    const out = new Map<number, OddsSnapshot[]>();
+    const ids = forecasts.map((p) => p.fixtureId);
+    if (!ids.length) return out;
+    const rows = await this.snapshots
+      .createQueryBuilder('o')
+      .innerJoin('o.fixture', 'f')
+      .where({ fixtureId: In(ids) })
+      .andWhere('o.capturedAt < f.kickoffAt')
+      .getMany();
+    for (const s of rows) {
+      out.set(s.fixtureId, [...(out.get(s.fixtureId) ?? []), s]);
+    }
+    return out;
+  }
+
+  /** Fases de las rondas por temporada, para la etiqueta de Liga MX. */
+  private async phasesBySeason(
+    forecasts: PreMatchPrediction[],
+  ): Promise<Map<number, string[]>> {
+    const ids = [...new Set(forecasts.map((p) => p.fixture.seasonId))];
+    const out = new Map<number, string[]>();
+    if (!ids.length) return out;
+    const rows = await this.preMatch.manager
+      .createQueryBuilder()
+      .select('f.season_id', 'seasonId')
+      .addSelect('f.round', 'round')
+      .distinct(true)
+      .from('fixtures', 'f')
+      .where('f.season_id IN (:...ids)', { ids })
+      .getRawMany<{ seasonId: number; round: string }>();
+    for (const r of rows) {
+      const id = Number(r.seasonId);
+      out.set(id, [...(out.get(id) ?? []), roundPhase(r.round)]);
+    }
+    return out;
+  }
+}

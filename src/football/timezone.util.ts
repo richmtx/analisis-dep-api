@@ -15,6 +15,17 @@ export function utcRangeForLocalDay(
   };
 }
 
+/** YYYY-MM-DD del día local de `at` en la zona dada. */
+export function localDateOf(at: Date, timeZone: string): string {
+  // en-CA da el formato YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+}
+
 function localMidnightToUtc(
   y: number,
   m: number,
