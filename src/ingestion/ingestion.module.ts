@@ -8,5 +8,6 @@ import { IngestionService } from './ingestion.service';
   imports: [ApiFootballModule, FootballModule],
   controllers: [IngestionController],
   providers: [IngestionService],
+  exports: [IngestionService],
 })
 export class IngestionModule {}

@@ -1,8 +1,13 @@
-const NUMERIC_VARS = [
-  'PORT',
-  'DB_PORT',
-  'API_FOOTBALL_RATE_LIMIT_PER_MINUTE',
-] as const;
+const NUMERIC_VARS = ['PORT', 'DB_PORT'] as const;
+/** Enteros con su mínimo permitido. */
+const MIN_INT_VARS: [string, number][] = [
+  ['API_FOOTBALL_RATE_LIMIT_PER_MINUTE', 1],
+  ['SYNC_FIXTURES_INTERVAL_MINUTES', 1],
+  ['SYNC_PREDICTIONS_INTERVAL_MINUTES', 1],
+  ['SYNC_PREDICTIONS_WINDOW_HOURS', 1],
+  ['SYNC_MIN_REMAINING_REQUESTS', 0],
+];
+const BOOLEAN_VARS = ['SYNC_FIXTURES_ENABLED', 'SYNC_PREDICTIONS_ENABLED'];
 const REQUIRED_VARS = ['DB_HOST', 'DB_NAME', 'API_FOOTBALL_URL'] as const;
 
 /** Falla al arrancar si el .env tiene valores inválidos. */
@@ -23,15 +28,33 @@ export function validateEnv(
     }
   }
 
-  const rate = env.API_FOOTBALL_RATE_LIMIT_PER_MINUTE;
-  if (
-    rate !== undefined &&
-    rate !== '' &&
-    !(Number.isInteger(Number(rate)) && Number(rate) >= 1)
-  ) {
-    errors.push(
-      `API_FOOTBALL_RATE_LIMIT_PER_MINUTE debe ser un entero mayor o igual a 1 (valor actual: ${JSON.stringify(rate)})`,
-    );
+  for (const [key, min] of MIN_INT_VARS) {
+    const value = env[key];
+    if (
+      value !== undefined &&
+      value !== '' &&
+      !(Number.isInteger(Number(value)) && Number(value) >= min)
+    ) {
+      errors.push(
+        `${key} debe ser un entero mayor o igual a ${min} (valor actual: ${JSON.stringify(value)})`,
+      );
+    }
+  }
+  for (const key of BOOLEAN_VARS) {
+    const value = env[key];
+    if (
+      value !== undefined &&
+      value !== '' &&
+      !['true', 'false'].includes(
+        (typeof value === 'string' ? value : JSON.stringify(value))
+          .trim()
+          .toLowerCase(),
+      )
+    ) {
+      errors.push(
+        `${key} debe ser true o false (valor actual: ${JSON.stringify(value)})`,
+      );
+    }
   }
 
   if (errors.length) {

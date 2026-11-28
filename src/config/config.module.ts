@@ -5,6 +5,7 @@ import {
   appConfig,
   databaseConfig,
   modelServiceConfig,
+  syncConfig,
 } from './configuration';
 import { validateEnv } from './env.validation';
 
@@ -13,7 +14,13 @@ import { validateEnv } from './env.validation';
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
-      load: [appConfig, databaseConfig, apiFootballConfig, modelServiceConfig],
+      load: [
+        appConfig,
+        databaseConfig,
+        apiFootballConfig,
+        modelServiceConfig,
+        syncConfig,
+      ],
       validate: validateEnv,
     }),
   ],

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ApiFootballModule } from './api-football/api-football.module';
 import { BoardModule } from './board/board.module';
 import { AppConfigModule } from './config/config.module';
@@ -7,6 +8,7 @@ import { FootballModule } from './football/football.module';
 import { HealthModule } from './health/health.module';
 import { IngestionModule } from './ingestion/ingestion.module';
 import { PredictionsModule } from './predictions/predictions.module';
+import { SyncModule } from './sync/sync.module';
 
 @Module({
   imports: [
@@ -18,6 +20,8 @@ import { PredictionsModule } from './predictions/predictions.module';
     IngestionModule,
     PredictionsModule,
     BoardModule,
+    ScheduleModule.forRoot(),
+    SyncModule,
   ],
 })
 export class AppModule {}
