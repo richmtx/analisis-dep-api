@@ -1,7 +1,10 @@
 import {
   TaskLock,
   checkQuota,
+  delayUntilDailyRun,
   delayUntilNextRun,
+  lastDailySlot,
+  nextDailySlot,
   selectUpcomingFixtures,
 } from './sync-rules';
 
@@ -159,5 +162,61 @@ describe('delayUntilNextRun', () => {
 
   it('última hace una hora: faltan dos', () => {
     expect(delayUntilNextRun(at(-1), THREE_H, NOW)).toBe(2 * H);
+  });
+});
+
+describe('tarea diaria (hora de México, UTC-6 sin horario de verano)', () => {
+  const TZ = 'America/Mexico_City';
+  // 5:00 en México = 11:00 UTC.
+
+  it('lastDailySlot y nextDailySlot alrededor de la hora', () => {
+    const before = new Date('2026-11-27T10:59:00Z'); // 4:59 México
+    expect(lastDailySlot(before, 5, TZ).toISOString()).toBe(
+      '2026-11-26T11:00:00.000Z',
+    );
+    expect(nextDailySlot(before, 5, TZ).toISOString()).toBe(
+      '2026-11-27T11:00:00.000Z',
+    );
+    const after = new Date('2026-11-27T11:00:00Z'); // 5:00 México en punto
+    expect(lastDailySlot(after, 5, TZ).toISOString()).toBe(
+      '2026-11-27T11:00:00.000Z',
+    );
+    expect(nextDailySlot(after, 5, TZ).toISOString()).toBe(
+      '2026-11-28T11:00:00.000Z',
+    );
+  });
+
+  it('usa el día de México aunque en UTC ya sea el día siguiente', () => {
+    const now = new Date('2026-11-28T03:00:00Z'); // 27 nov, 21:00 México
+    expect(nextDailySlot(now, 5, TZ).toISOString()).toBe(
+      '2026-11-28T11:00:00.000Z',
+    );
+  });
+
+  it('nunca corrió: ahora', () => {
+    expect(
+      delayUntilDailyRun(null, 5, TZ, new Date('2026-11-27T18:00:00Z')),
+    ).toBe(0);
+  });
+
+  it('la de hoy ya corrió: espera a mañana', () => {
+    const now = new Date('2026-11-27T18:00:00Z');
+    expect(
+      delayUntilDailyRun(new Date('2026-11-27T11:00:05Z'), 5, TZ, now),
+    ).toBe(17 * H);
+  });
+
+  it('la computadora estuvo apagada a la hora: corre al arrancar', () => {
+    const now = new Date('2026-11-27T18:00:00Z');
+    expect(
+      delayUntilDailyRun(new Date('2026-11-26T11:00:05Z'), 5, TZ, now),
+    ).toBe(0);
+  });
+
+  it('una corrida manual después de la hora cuenta como la de hoy', () => {
+    const now = new Date('2026-11-28T02:00:00Z'); // 27 nov, 20:00 México
+    expect(
+      delayUntilDailyRun(new Date('2026-11-28T01:00:00Z'), 5, TZ, now),
+    ).toBe(9 * H);
   });
 });

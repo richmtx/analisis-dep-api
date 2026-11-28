@@ -46,8 +46,26 @@ export const syncConfig = registerAs('sync', () => ({
     /** Partidos que empiezan dentro de estas horas. */
     windowHours: envInt('SYNC_PREDICTIONS_WINDOW_HOURS', 48),
   },
+  odds: {
+    enabled: envBool('SYNC_ODDS_ENABLED', true),
+    /** Hora del día (0-23, hora de México) de la captura diaria de cuotas. */
+    hour: envInt('SYNC_ODDS_HOUR', 5),
+    /** Si quedan menos créditos de The Odds API, la captura no corre. */
+    minRemainingCredits: envInt('SYNC_ODDS_MIN_REMAINING_CREDITS', 30),
+  },
   /** Si quedan menos solicitudes del día, la sincronización no corre. */
   minRemainingRequests: envInt('SYNC_MIN_REMAINING_REQUESTS', 200),
+}));
+
+export const oddsApiConfig = registerAs('oddsApi', () => ({
+  key: process.env.ODDS_API_KEY ?? '',
+  url: process.env.ODDS_API_URL || 'https://api.the-odds-api.com/v4',
+  /** Una sola región: cada llamada a /odds cuesta 1 crédito (1 mercado × 1 región). */
+  region: process.env.ODDS_API_REGION || 'eu',
+  /** Casa preferida; si un partido no la trae, se usa el promedio de las demás. */
+  preferredBookmaker: 'pinnacle',
+  /** Diferencia máxima entre la hora de The Odds API y la de API-Football. */
+  matchToleranceHours: envInt('ODDS_MATCH_TOLERANCE_HOURS', 6),
 }));
 
 export type AppConfig = ReturnType<typeof appConfig>;
@@ -55,3 +73,4 @@ export type DatabaseConfig = ReturnType<typeof databaseConfig>;
 export type ApiFootballConfig = ReturnType<typeof apiFootballConfig>;
 export type ModelServiceConfig = ReturnType<typeof modelServiceConfig>;
 export type SyncConfig = ReturnType<typeof syncConfig>;
+export type OddsApiConfig = ReturnType<typeof oddsApiConfig>;

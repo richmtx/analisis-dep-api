@@ -12,11 +12,13 @@ import { ApiFootballService } from '../api-football/api-football.service';
 import { SyncConfig } from '../config/configuration';
 import { Fixture } from '../football/entities/fixture.entity';
 import { NOT_STARTED_STATUSES } from '../football/fixture-status';
+import { MEXICO_TZ } from '../football/timezone.util';
 import {
   SUPPORTED_LEAGUES,
   SUPPORTED_LEAGUE_IDS,
 } from '../football/leagues.catalog';
 import { IngestionService } from '../ingestion/ingestion.service';
+import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsService } from '../predictions/predictions.service';
 import {
@@ -29,7 +31,9 @@ import {
 import {
   TaskLock,
   checkQuota,
+  delayUntilDailyRun,
   delayUntilNextRun,
+  nextDailySlot,
   selectUpcomingFixtures,
   upcomingWindow,
 } from './sync-rules';
@@ -45,6 +49,7 @@ type TaskOutcome = Pick<
   | 'fixturesCreated'
   | 'fixturesUpdated'
   | 'predictionsSaved'
+  | 'oddsSnapshotsSaved'
   | 'error'
   | 'details'
 >;
@@ -71,10 +76,12 @@ export class SyncService
   private readonly locks: Record<SyncTask, TaskLock> = {
     fixtures: new TaskLock(),
     predictions: new TaskLock(),
+    odds: new TaskLock(),
   };
   private readonly nextRunAt: Record<SyncTask, Date | null> = {
     fixtures: null,
     predictions: null,
+    odds: null,
   };
   private shuttingDown = false;
 
@@ -84,6 +91,7 @@ export class SyncService
     private readonly ingestion: IngestionService,
     private readonly apiFootball: ApiFootballService,
     private readonly predictions: PredictionsService,
+    private readonly odds: OddsService,
     private readonly dataSource: DataSource,
     @InjectRepository(SyncRun)
     private readonly runs: Repository<SyncRun>,
@@ -134,8 +142,34 @@ export class SyncService
     }
   }
 
-  intervalMs(task: SyncTask): number {
+  private intervalMs(task: 'fixtures' | 'predictions'): number {
     return this.config[task].intervalMinutes * MINUTE_MS;
+  }
+
+  /** Al arrancar: 0 si toca ponerse al día; si no, lo que falta para la siguiente. */
+  private initialDelay(task: SyncTask, lastSuccessAt: Date | null): number {
+    const now = new Date();
+    if (task === 'odds') {
+      return delayUntilDailyRun(
+        lastSuccessAt,
+        this.config.odds.hour,
+        MEXICO_TZ,
+        now,
+      );
+    }
+    return delayUntilNextRun(lastSuccessAt, this.intervalMs(task), now);
+  }
+
+  /** Después de una corrida programada que empezó en `firedAt`. */
+  private nextDelay(task: SyncTask, firedAt: number): number {
+    const now = new Date();
+    if (task === 'odds') {
+      return (
+        nextDailySlot(now, this.config.odds.hour, MEXICO_TZ).getTime() -
+        now.getTime()
+      );
+    }
+    return Math.max(0, firedAt + this.intervalMs(task) - now.getTime());
   }
 
   /**
@@ -191,11 +225,7 @@ export class SyncService
         continue;
       }
       const last = await this.lastSuccessfulRun(task);
-      const delay = delayUntilNextRun(
-        last?.startedAt ?? null,
-        this.intervalMs(task),
-        new Date(),
-      );
+      const delay = this.initialDelay(task, last?.startedAt ?? null);
       if (delay === 0) {
         this.logger.log(
           `Tarea ${task}: ${last ? `última corrida exitosa ${last.startedAt.toISOString()}` : 'nunca ha corrido'}; se ejecuta ahora`,
@@ -246,8 +276,7 @@ export class SyncService
     } catch (err) {
       this.logger.error(`Tarea ${task} falló: ${errorMessage(err)}`);
     } finally {
-      const next = firedAt + this.intervalMs(task) - Date.now();
-      this.schedule(task, Math.max(0, next), 'schedule');
+      this.schedule(task, this.nextDelay(task, firedAt), 'schedule');
     }
   }
 
@@ -275,7 +304,9 @@ export class SyncService
       outcome =
         task === 'fixtures'
           ? await this.syncFixtures()
-          : await this.syncPredictions();
+          : task === 'predictions'
+            ? await this.syncPredictions()
+            : await this.syncOdds(row.id);
     } catch (err) {
       outcome = {
         ...emptyOutcome('error'),
@@ -368,11 +399,12 @@ export class SyncService
     const sum = (k: 'created' | 'updated') =>
       ok.reduce((acc, l) => acc + (l[k] ?? 0), 0);
     return {
-      status: !failed.length ? 'success' : ok.length ? 'partial' : 'error',
+      ...emptyOutcome(
+        !failed.length ? 'success' : ok.length ? 'partial' : 'error',
+      ),
       requestsSpent: this.apiFootball.realRequestCount - callsBefore,
       fixturesCreated: sum('created'),
       fixturesUpdated: sum('updated'),
-      predictionsSaved: null,
       error: failed.length
         ? failed.map((l) => `${l.league}: ${l.error}`).join(' | ')
         : null,
@@ -457,6 +489,34 @@ export class SyncService
     };
   }
 
+  /**
+   * Captura diaria de cuotas de The Odds API (1 crédito por liga). No corre si
+   * quedan menos de SYNC_ODDS_MIN_REMAINING_CREDITS créditos.
+   */
+  private async syncOdds(runId: number): Promise<TaskOutcome> {
+    const r = await this.odds.capture(
+      this.config.odds.minRemainingCredits,
+      runId,
+    );
+    const unmatchedTeams = r.leagues
+      .filter((l) => l.unmatchedTeams.length)
+      .map((l) => ({ league: l.league, teams: l.unmatchedTeams }));
+    return {
+      ...emptyOutcome(r.status),
+      requestsSpent: r.creditsSpent,
+      oddsSnapshotsSaved: r.saved,
+      error: r.error,
+      details: {
+        capturedAt: r.capturedAt,
+        creditsRemainingBefore: r.remainingBefore,
+        creditsRemainingAfter: r.remainingAfter,
+        minRemainingCredits: this.config.odds.minRemainingCredits,
+        unmatchedTeams,
+        leagues: r.leagues,
+      },
+    };
+  }
+
   // ---------------------------------------------------------------------------
   // Estado
 
@@ -475,12 +535,22 @@ export class SyncService
         this.runs.findOne({ where: { task }, order: { startedAt: 'DESC' } }),
         this.lastSuccessfulRun(task),
       ]);
+      const schedule =
+        task === 'odds'
+          ? {
+              hour: this.config.odds.hour,
+              timeZone: MEXICO_TZ,
+              minRemainingCredits: this.config.odds.minRemainingCredits,
+            }
+          : {
+              intervalMinutes: this.config[task].intervalMinutes,
+              ...(task === 'predictions'
+                ? { windowHours: this.config.predictions.windowHours }
+                : {}),
+            };
       tasks[task] = {
         enabled: this.config[task].enabled,
-        intervalMinutes: this.config[task].intervalMinutes,
-        ...(task === 'predictions'
-          ? { windowHours: this.config.predictions.windowHours }
-          : {}),
+        ...schedule,
         running: this.locks[task].isRunning,
         runningSince: this.locks[task].runningSince,
         nextRunAt: this.nextRunAt[task],
@@ -493,7 +563,57 @@ export class SyncService
       now,
       tasks,
       apiFootball: await this.quotaToday(now),
+      odds: await this.oddsStatus(),
       preMatchPredictions: await this.preMatchByLeague(now),
+    };
+  }
+
+  /**
+   * Créditos de The Odds API (GET /sports, no gasta), capturas por liga y los
+   * equipos o eventos que no se pudieron emparejar en la última captura.
+   */
+  private async oddsStatus() {
+    let credits: Record<string, unknown>;
+    try {
+      const q = await this.odds.getQuota();
+      credits = {
+        remaining: q.remaining,
+        used: q.used,
+        minRemainingForSync: this.config.odds.minRemainingCredits,
+      };
+    } catch (err) {
+      credits = {
+        error: errorMessage(err),
+        minRemainingForSync: this.config.odds.minRemainingCredits,
+      };
+    }
+    const lastCapture = await this.runs.findOne({
+      where: { task: 'odds', status: In<SyncStatus>(['success', 'partial']) },
+      order: { startedAt: 'DESC' },
+    });
+    const leagues = (lastCapture?.details?.leagues ?? []) as {
+      league: number;
+      unmatchedTeams: string[];
+      unmatchedEvents: unknown[];
+    }[];
+    return {
+      credits,
+      byLeague: await this.odds.coverageByLeague(
+        this.config.predictions.windowHours,
+      ),
+      unmatched: {
+        runId: lastCapture?.id ?? null,
+        capturedAt: lastCapture?.details?.capturedAt ?? null,
+        teams: leagues
+          .filter((l) => l.unmatchedTeams.length)
+          .map((l) => ({ league: l.league, teams: l.unmatchedTeams })),
+        events: leagues.flatMap((l) =>
+          l.unmatchedEvents.map((e) => ({
+            league: l.league,
+            ...(e as object),
+          })),
+        ),
+      },
     };
   }
 
@@ -503,7 +623,8 @@ export class SyncService
     const spent = await this.runs
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.requestsSpent), 0)', 'spent')
-      .where('r.startedAt >= :d', { d: utcMidnight })
+      .where('r.task = :task', { task: 'fixtures' })
+      .andWhere('r.startedAt >= :d', { d: utcMidnight })
       .getRawOne<{ spent: string }>();
     const base = {
       minRemainingForSync: this.config.minRemainingRequests,
@@ -577,6 +698,7 @@ function emptyOutcome(status: SyncStatus): TaskOutcome {
     fixturesCreated: null,
     fixturesUpdated: null,
     predictionsSaved: null,
+    oddsSnapshotsSaved: null,
     error: null,
     details: null,
   };

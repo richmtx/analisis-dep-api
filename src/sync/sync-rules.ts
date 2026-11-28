@@ -1,4 +1,5 @@
 import { isNotStarted } from '../football/fixture-status';
+import { utcRangeForLocalDay } from '../football/timezone.util';
 
 const HOUR_MS = 3_600_000;
 
@@ -62,6 +63,62 @@ export function delayUntilNextRun(
 ): number {
   if (!lastSuccessAt) return 0;
   return Math.max(0, lastSuccessAt.getTime() + intervalMs - now.getTime());
+}
+
+/** YYYY-MM-DD del día local de `at` en la zona dada. */
+function localDate(at: Date, timeZone: string): string {
+  // en-CA da el formato YYYY-MM-DD.
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+}
+
+function shiftDate(date: string, days: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Instante UTC de la hora `hour` (0-23) del día local `date`. */
+function slotOf(date: string, hour: number, timeZone: string): Date {
+  return new Date(
+    utcRangeForLocalDay(date, timeZone).start.getTime() + hour * HOUR_MS,
+  );
+}
+
+/** La última vez que tocó la tarea diaria (a esa hora local), en o antes de `now`. */
+export function lastDailySlot(now: Date, hour: number, timeZone: string): Date {
+  const today = localDate(now, timeZone);
+  const slot = slotOf(today, hour, timeZone);
+  return slot.getTime() <= now.getTime()
+    ? slot
+    : slotOf(shiftDate(today, -1), hour, timeZone);
+}
+
+/** La siguiente vez que toca la tarea diaria, estrictamente después de `now`. */
+export function nextDailySlot(now: Date, hour: number, timeZone: string): Date {
+  const today = localDate(now, timeZone);
+  const slot = slotOf(today, hour, timeZone);
+  return slot.getTime() > now.getTime()
+    ? slot
+    : slotOf(shiftDate(today, 1), hour, timeZone);
+}
+
+/**
+ * Milisegundos hasta la tarea diaria: 0 si la de hoy (o la última que tocó) no
+ * ha tenido una corrida exitosa; si ya la tuvo, hasta la siguiente.
+ */
+export function delayUntilDailyRun(
+  lastSuccessAt: Date | null,
+  hour: number,
+  timeZone: string,
+  now: Date,
+): number {
+  const last = lastDailySlot(now, hour, timeZone);
+  if (!lastSuccessAt || lastSuccessAt.getTime() < last.getTime()) return 0;
+  return nextDailySlot(now, hour, timeZone).getTime() - now.getTime();
 }
 
 export type LockResult<T> = { ran: true; value: T } | { ran: false };

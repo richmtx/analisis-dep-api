@@ -4,8 +4,10 @@ import { Repository } from 'typeorm';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
 import { MEXICO_TZ, utcRangeForLocalDay } from '../football/timezone.util';
+import { OddsService } from '../odds/odds.service';
+import { ModelPrediction } from '../predictions/model-service.types';
 import { PredictionsService } from '../predictions/predictions.service';
-import { toSportEvent } from './board.mappers';
+import { resolveMarket, toSportEvent } from './board.mappers';
 import { DailyBoard } from './board.types';
 import { BoardQuery } from './dto/board.query';
 import { translateRound } from './round.util';
@@ -18,6 +20,7 @@ export class BoardService {
     @InjectRepository(Fixture)
     private readonly fixtures: Repository<Fixture>,
     private readonly predictions: PredictionsService,
+    private readonly odds: OddsService,
   ) {}
 
   /**
@@ -39,6 +42,7 @@ export class BoardService {
       .createQueryBuilder('f')
       .innerJoinAndSelect('f.homeTeam', 'home')
       .innerJoinAndSelect('f.awayTeam', 'away')
+      .innerJoinAndSelect('f.season', 's')
       .leftJoinAndSelect('f.venue', 'v')
       .where('f.competitionId = :cid', { cid: competition.id })
       .andWhere('f.kickoffAt >= :start AND f.kickoffAt < :end', { start, end })
@@ -46,18 +50,27 @@ export class BoardService {
       .addOrderBy('f.id', 'ASC')
       .getMany();
 
-    const result = await this.predictions.getForFixtures(fixtures);
+    const [result, snapshots] = await Promise.all([
+      this.predictions.getForFixtures(fixtures),
+      this.odds.latestBefore(fixtures.filter((f) => f.season.isCurrent)),
+    ]);
+    const marketOf = (f: Fixture, p: ModelPrediction | null) =>
+      resolveMarket(f.season.isCurrent, p, snapshots.get(f.id) ?? null);
 
     const timestamps = fixtures.map((f) => f.updatedAt.getTime());
     const events = fixtures.map((f) => {
-      if (!result.available) return toSportEvent(f, null, null);
+      if (!result.available) {
+        return toSportEvent(f, null, null, marketOf(f, null));
+      }
       const stored = result.predictions.get(f.id);
       if (stored) timestamps.push(stored.computedAt.getTime());
       const error = result.errors.get(f.id);
+      const prediction = stored?.prediction ?? null;
       return toSportEvent(
         f,
-        stored?.prediction ?? null,
+        prediction,
         error ? { code: error.code, message: error.message } : null,
+        marketOf(f, prediction),
       );
     });
 

@@ -1,8 +1,13 @@
 import { Fixture } from '../football/entities/fixture.entity';
 import { Team } from '../football/entities/team.entity';
-import { ModelPrediction } from '../predictions/model-service.types';
+import type { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
+import {
+  ModelOutcomes,
+  ModelPrediction,
+} from '../predictions/model-service.types';
 import {
   Competitor,
+  MarketSource,
   ModelIssue,
   OutcomeKey,
   OutcomeProbability,
@@ -66,14 +71,73 @@ export function toCompetitor(team: Team): Competitor {
   };
 }
 
-/** Dixon-Coles como "model" y Pinnacle como "market"; null donde no hay dato. */
+/** Probabilidades de mercado sin margen y su origen. */
+export interface MarketView {
+  probabilities: ModelOutcomes;
+  source: MarketSource;
+}
+
+/**
+ * Mercado de un partido:
+ * - Temporada actual: la última captura de The Odds API hecha antes del inicio
+ *   (`snapshot` ya viene elegido con esa regla). No se usa el cierre.
+ * - Temporadas pasadas: Pinnacle al cierre, del servicio de modelos.
+ */
+export function resolveMarket(
+  isCurrentSeason: boolean,
+  prediction: ModelPrediction | null,
+  snapshot: OddsSnapshot | null,
+): MarketView | null {
+  if (isCurrentSeason) {
+    if (!snapshot) return null;
+    const count = snapshot.bookmakers.length;
+    return {
+      probabilities: {
+        home: snapshot.homeProb,
+        draw: snapshot.drawProb,
+        away: snapshot.awayProb,
+      },
+      source: {
+        kind: 'snapshot',
+        bookmaker: snapshot.bookmaker,
+        label:
+          snapshot.bookmaker === 'average'
+            ? `Promedio de ${count} ${count === 1 ? 'casa' : 'casas'}`
+            : bookmakerLabel(snapshot.bookmaker),
+        capturedAt: snapshot.capturedAt.toISOString(),
+        bookmakersCount: count,
+        margin: snapshot.margin,
+      },
+    };
+  }
+  const m = prediction?.market;
+  if (!m) return null;
+  return {
+    probabilities: { home: m.home, draw: m.draw, away: m.away },
+    source: {
+      kind: 'closing',
+      bookmaker: 'pinnacle',
+      label: 'Pinnacle al cierre',
+      capturedAt: null,
+      bookmakersCount: 1,
+      margin: m.margin,
+    },
+  };
+}
+
+function bookmakerLabel(key: string): string {
+  return key === 'pinnacle' ? 'Pinnacle' : key;
+}
+
+/** Dixon-Coles como "model" y el mercado elegido por resolveMarket como "market". */
 export function outcomeProbabilities(
   p: ModelPrediction | null,
+  market: MarketView | null,
 ): OutcomeProbability[] {
   return OUTCOMES.map((outcome) => ({
     outcome,
     model: p ? p.dixon_coles[outcome] : null,
-    market: p?.market ? p.market[outcome] : null,
+    market: market ? market.probabilities[outcome] : null,
   }));
 }
 
@@ -81,6 +145,7 @@ export function toSportEvent(
   f: Fixture,
   prediction: ModelPrediction | null,
   modelError: ModelIssue | null,
+  market: MarketView | null,
 ): SportEvent {
   return {
     id: String(f.id),
@@ -91,7 +156,8 @@ export function toSportEvent(
     venue: f.venue?.name ?? null,
     // API-Football no da la superficie en /fixtures; por ahora siempre null.
     surface: null,
-    probabilities: outcomeProbabilities(prediction),
+    probabilities: outcomeProbabilities(prediction, market),
+    marketSource: market?.source ?? null,
     modelError,
   };
 }

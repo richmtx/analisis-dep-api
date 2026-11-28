@@ -8,6 +8,7 @@ import {
   Unique,
 } from 'typeorm';
 import { Fixture } from '../../football/entities/fixture.entity';
+import { OddsSnapshot } from '../../odds/entities/odds-snapshot.entity';
 import type { ModelPrediction } from '../model-service.types';
 
 /**
@@ -42,6 +43,22 @@ export class PreMatchPrediction {
   /** Hora de inicio que tenía el partido en ese momento (puede cambiar después). */
   @Column({ name: 'kickoff_at', type: 'datetime' })
   kickoffAt: Date;
+
+  /**
+   * Última captura de cuotas (odds_snapshots) que existía al guardar la
+   * predicción. null si no había ninguna (p. ej. temporadas pasadas).
+   */
+  @Column({
+    name: 'odds_snapshot_id',
+    type: 'int',
+    unsigned: true,
+    nullable: true,
+  })
+  oddsSnapshotId: number | null;
+
+  @ManyToOne(() => OddsSnapshot, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'odds_snapshot_id' })
+  oddsSnapshot: OddsSnapshot | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'datetime' })
   createdAt: Date;

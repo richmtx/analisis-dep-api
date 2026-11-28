@@ -5,6 +5,7 @@ import {
   appConfig,
   databaseConfig,
   modelServiceConfig,
+  oddsApiConfig,
   syncConfig,
 } from './configuration';
 import { validateEnv } from './env.validation';
@@ -20,6 +21,7 @@ import { validateEnv } from './env.validation';
         apiFootballConfig,
         modelServiceConfig,
         syncConfig,
+        oddsApiConfig,
       ],
       validate: validateEnv,
     }),

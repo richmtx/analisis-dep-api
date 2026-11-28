@@ -1,6 +1,6 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-export const SYNC_TASKS = ['fixtures', 'predictions'] as const;
+export const SYNC_TASKS = ['fixtures', 'predictions', 'odds'] as const;
 export type SyncTask = (typeof SYNC_TASKS)[number];
 
 /** schedule = temporizador; startup = puesta al día al arrancar; manual = POST /api/sync/run. */
@@ -9,7 +9,7 @@ export type SyncTrigger = 'schedule' | 'startup' | 'manual';
 /**
  * running: en curso. success: terminó sin errores. partial: alguna liga falló.
  * error: falló todo (o el servicio de modelos no respondió). skipped: no corrió
- * (cuota insuficiente).
+ * (cuota o créditos insuficientes).
  */
 export type SyncStatus =
   'running' | 'success' | 'partial' | 'error' | 'skipped';
@@ -41,7 +41,7 @@ export class SyncRun {
   @Column({ length: 20 })
   status: SyncStatus;
 
-  /** Solicitudes reales a API-Football (solo fixtures). */
+  /** fixtures: solicitudes a API-Football. odds: créditos de The Odds API. */
   @Column({
     name: 'requests_spent',
     type: 'int',
@@ -74,6 +74,15 @@ export class SyncRun {
     nullable: true,
   })
   predictionsSaved: number | null;
+
+  /** Filas nuevas en odds_snapshots (solo odds). */
+  @Column({
+    name: 'odds_snapshots_saved',
+    type: 'int',
+    unsigned: true,
+    nullable: true,
+  })
+  oddsSnapshotsSaved: number | null;
 
   @Column({ type: 'text', nullable: true })
   error: string | null;

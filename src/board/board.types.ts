@@ -11,8 +11,30 @@ export interface OutcomeProbability {
   outcome: OutcomeKey;
   /** Dixon-Coles. null si el modelo no está disponible para este partido. */
   model: number | null;
-  /** Pinnacle al cierre, sin margen. null si no hay cuota para este partido. */
+  /**
+   * Mercado sin margen. Su origen está en marketSource: captura de The Odds API
+   * (temporada actual) o Pinnacle al cierre (temporadas pasadas). null si no hay.
+   */
   market: number | null;
+}
+
+/** Extra: de dónde viene "market" y cuándo se capturó. */
+export interface MarketSource {
+  /**
+   * snapshot: última captura de The Odds API antes del inicio (temporada actual).
+   * closing: cuota de cierre de Pinnacle del servicio de modelos (temporadas pasadas).
+   */
+  kind: 'snapshot' | 'closing';
+  /** "pinnacle" o "average" (promedio de varias casas). */
+  bookmaker: string;
+  /** Para mostrar: "Pinnacle", "Promedio de 9 casas" o "Pinnacle al cierre". */
+  label: string;
+  /** ISO 8601 de la captura; null en closing. */
+  capturedAt: string | null;
+  /** Casas que entraron en el cálculo. */
+  bookmakersCount: number;
+  /** Margen de la casa (suma de probabilidades implícitas − 1); null si no se conoce. */
+  margin: number | null;
 }
 
 export interface Competitor {
@@ -39,6 +61,8 @@ export interface SportEvent {
   venue: string | null;
   surface: string | null;
   probabilities: OutcomeProbability[];
+  /** Extra: origen de probabilities[].market; null si no hay mercado. */
+  marketSource: MarketSource | null;
   /** Extra: null si hay predicción o si el modelo entero no está disponible. */
   modelError: ModelIssue | null;
 }
@@ -90,6 +114,8 @@ export interface EventAnalysis {
   weather: null;
   /** Extra: Dixon-Coles y mercado, igual que en SportEvent. */
   probabilities: OutcomeProbability[];
+  /** Extra: origen de probabilities[].market; null si no hay mercado. */
+  marketSource: MarketSource | null;
   /** Extra: probabilidades de Elo (modelo secundario). */
   elo: { home: number; draw: number; away: number } | null;
   /** Extra: null si no hay modelo para la liga del partido. */

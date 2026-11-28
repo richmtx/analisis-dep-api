@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
 import { FINISHED_STATUSES } from '../football/fixture-status';
+import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from './entities/pre-match-prediction.entity';
 import { Prediction } from './entities/prediction.entity';
 import {
@@ -56,6 +57,7 @@ export class PredictionsService {
     private readonly competitions: Repository<Competition>,
     @InjectRepository(Fixture)
     private readonly fixtures: Repository<Fixture>,
+    private readonly odds: OddsService,
   ) {}
 
   /**
@@ -171,8 +173,19 @@ export class PredictionsService {
       if (rows.length) {
         await this.repo.upsert(rows, ['fixtureId', 'modelVersion']);
       }
-      // INSERT IGNORE: solo entra la primera predicción previa de cada partido.
+      // INSERT IGNORE: solo entra la primera predicción previa de cada partido,
+      // con la captura de cuotas que existía en ese momento.
       if (preMatchRows.length) {
+        const markets = await this.odds.latestBefore(
+          preMatchRows.map((r) => ({
+            id: r.fixtureId!,
+            kickoffAt: r.kickoffAt!,
+          })),
+          computedAt,
+        );
+        for (const r of preMatchRows) {
+          r.oddsSnapshotId = markets.get(r.fixtureId!)?.id ?? null;
+        }
         await this.preMatch
           .createQueryBuilder()
           .insert()

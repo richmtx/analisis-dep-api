@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ModelServiceConfig } from '../config/configuration';
+import { OddsModule } from '../odds/odds.module';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
 import { PreMatchPrediction } from './entities/pre-match-prediction.entity';
@@ -20,6 +21,7 @@ import { PredictionsService } from './predictions.service';
         timeout: 60000,
       }),
     }),
+    OddsModule,
     TypeOrmModule.forFeature([
       Prediction,
       PreMatchPrediction,

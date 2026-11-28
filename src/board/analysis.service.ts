@@ -6,8 +6,9 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, Repository } from 'typeorm';
 import { Fixture } from '../football/entities/fixture.entity';
+import { OddsService } from '../odds/odds.service';
 import { PredictionsService } from '../predictions/predictions.service';
-import { outcomeProbabilities } from './board.mappers';
+import { outcomeProbabilities, resolveMarket } from './board.mappers';
 import { EventAnalysis } from './board.types';
 import {
   FINISHED_STATUSES,
@@ -22,13 +23,14 @@ export class AnalysisService {
     @InjectRepository(Fixture)
     private readonly fixtures: Repository<Fixture>,
     private readonly predictions: PredictionsService,
+    private readonly odds: OddsService,
   ) {}
 
   /** Análisis de un partido por id interno. 503 si el servicio de modelos no responde. */
   async getAnalysis(id: number): Promise<EventAnalysis> {
     const fixture = await this.fixtures.findOne({
       where: { id },
-      relations: { competition: true },
+      relations: { competition: true, season: true },
     });
     if (!fixture) {
       throw new NotFoundException(`No existe el partido con id ${id}.`);
@@ -47,6 +49,10 @@ export class AnalysisService {
     ]);
 
     const p = result.predictions.get(fixture.id)?.prediction ?? null;
+    const snapshot = fixture.season.isCurrent
+      ? ((await this.odds.latestBefore([fixture])).get(fixture.id) ?? null)
+      : null;
+    const market = resolveMarket(fixture.season.isCurrent, p, snapshot);
     const error = result.errors.get(fixture.id);
     const dc = p?.dixon_coles;
 
@@ -76,7 +82,8 @@ export class AnalysisService {
       keyFactors: null,
       absences: null,
       weather: null,
-      probabilities: outcomeProbabilities(p),
+      probabilities: outcomeProbabilities(p, market),
+      marketSource: market?.source ?? null,
       elo: p ? p.elo : null,
       modelVersion:
         result.modelVersions.get(fixture.competition.apiFootballId) ?? null,
