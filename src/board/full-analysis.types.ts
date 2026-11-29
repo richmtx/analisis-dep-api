@@ -1,4 +1,5 @@
 import type { StandingsView } from '../standings/standings.service';
+import type { MatchDataStatus } from '../sync/live-rules';
 import type { EventAnalysis, HeadToHead, MarketSource } from './board.types';
 import type {
   DixonColesMarketsView,
@@ -65,12 +66,26 @@ export interface LineupView {
   substitutes: LineupPlayerView[];
 }
 
-/** Lo que pasó en el partido; solo si ya se jugó o está en juego. */
+/**
+ * Lo que pasó en el partido. Antes del inicio solo puede traer alineaciones
+ * (se publican ~1 h antes); durante el juego los datos son parciales.
+ */
 export interface MatchDetails {
   /**
-   * Cuándo se descargaron estadísticas, alineaciones y eventos. null si aún no
-   * (en juego, o terminado hace menos de una hora: los trae la descarga de
-   * datos extra).
+   * final: partido terminado con la descarga definitiva.
+   * partial: en juego, o terminado mientras llega la descarga definitiva.
+   * pre_match: no ha empezado; como mucho hay alineaciones.
+   */
+  dataStatus: MatchDataStatus;
+  /** ISO 8601 de la última actualización de estos datos; null si nunca se pidieron. */
+  updatedAt: string | null;
+  /** false si todavía no hay alineaciones de los dos equipos. */
+  lineupsPublished: boolean;
+  /** Texto para mostrar cuando no están publicadas; null si lo están. */
+  lineupsMessage: string | null;
+  /**
+   * Cuándo se hizo la descarga definitiva (descarga de datos extra, al terminar).
+   * null mientras no termine o no se haya descargado.
    */
   detailsFetchedAt: string | null;
   statistics: {
@@ -94,6 +109,6 @@ export interface FullAnalysis extends EventAnalysis {
   teamStats: { home: TeamComparedStats; away: TeamComparedStats };
   /** Capturas de cuotas antes del inicio, de la más antigua a la más reciente. */
   marketHistory: MarketHistoryPoint[];
-  /** null si el partido no ha empezado (o se aplazó o canceló). */
+  /** null solo si el partido se aplazó o canceló. */
   match: MatchDetails | null;
 }

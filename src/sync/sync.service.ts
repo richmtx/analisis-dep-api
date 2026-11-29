@@ -416,6 +416,7 @@ export class SyncService
         const record =
           error !== null ||
           (tick?.changes.length ?? 0) > 0 ||
+          (tick?.lineupsPublished ?? 0) > 0 ||
           trigger === 'manual';
         let row: SyncRun | null = null;
         if (record) {

@@ -68,6 +68,10 @@ export const syncConfig = registerAs('sync', () => ({
     leadMinutes: envInt('SYNC_LIVE_LEAD_MINUTES', 15),
     /** Un partido que empezó hace más de esto ya no se vigila (dato viejo). */
     staleHours: 4,
+    /** Desde este tiempo antes del inicio se buscan las alineaciones. */
+    lineupsLeadMinutes: envInt('SYNC_LIVE_LINEUPS_LEAD_MINUTES', 60),
+    /** Cada cuánto se vuelve a buscar mientras no estén publicadas. */
+    lineupsEveryMinutes: envInt('SYNC_LIVE_LINEUPS_EVERY_MINUTES', 15),
   },
   /** Si quedan menos solicitudes del día, la sincronización no corre. */
   minRemainingRequests: envInt('SYNC_MIN_REMAINING_REQUESTS', 200),

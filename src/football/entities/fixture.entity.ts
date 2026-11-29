@@ -186,4 +186,17 @@ export class Fixture {
     nullable: true,
   })
   liveUpdatedAt: Date | null;
+
+  /**
+   * Última vez que la tarea live guardó estadísticas, alineaciones y eventos
+   * parciales (antes o durante el partido). No sustituye a details_fetched_at,
+   * que solo marca la versión definitiva de la descarga de datos extra.
+   */
+  @Column({
+    name: 'live_details_at',
+    type: 'datetime',
+    precision: 3,
+    nullable: true,
+  })
+  liveDetailsAt: Date | null;
 }

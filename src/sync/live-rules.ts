@@ -144,3 +144,66 @@ export function isMeaningfulChange(
 ): boolean {
   return changed.some((k) => !MINUTE_FIELDS.has(k));
 }
+
+/** Partido próximo y cómo van sus alineaciones. */
+export interface LineupCandidate {
+  statusShort: string;
+  kickoffAt: Date;
+  /** Alineaciones guardadas (una por equipo). */
+  lineups: number;
+  /** Última vez que la tarea live pidió sus detalles; null si nunca. */
+  lastCheckAt: Date | null;
+}
+
+/**
+ * ¿Toca buscar las alineaciones de este partido? Solo si no ha empezado, faltan
+ * a lo más `leadMinutes` para el inicio (o ya pasó la hora y sigue sin empezar,
+ * dentro de `staleHours`), todavía no están las dos alineaciones y la última
+ * búsqueda fue hace `everyMinutes` o más.
+ */
+export function lineupCheckDue(
+  c: LineupCandidate,
+  now: Date,
+  leadMinutes: number,
+  everyMinutes: number,
+  staleHours: number,
+): boolean {
+  const t = now.getTime();
+  const kickoff = c.kickoffAt.getTime();
+  if (!NOT_STARTED.has(c.statusShort)) return false;
+  if (kickoff - leadMinutes * MINUTE_MS > t) return false;
+  if (kickoff < t - staleHours * HOUR_MS) return false;
+  if (c.lineups >= 2) return false;
+  return (
+    !c.lastCheckAt || t - c.lastCheckAt.getTime() >= everyMinutes * MINUTE_MS
+  );
+}
+
+/**
+ * final: terminado (o suspendido/adjudicado) con la descarga definitiva hecha.
+ * partial: en juego, o terminado mientras llega la descarga definitiva.
+ * pre_match: todavía no empieza (como mucho, alineaciones publicadas).
+ */
+export type MatchDataStatus = 'final' | 'partial' | 'pre_match';
+
+export function matchDataStatus(
+  statusShort: string,
+  detailsFetchedAt: Date | null,
+  liveDetailsAt: Date | null,
+): { status: MatchDataStatus; updatedAt: Date | null } {
+  if (NOT_STARTED.has(statusShort)) {
+    return { status: 'pre_match', updatedAt: liveDetailsAt };
+  }
+  if (!isLiveStatus(statusShort) && detailsFetchedAt) {
+    return { status: 'final', updatedAt: detailsFetchedAt };
+  }
+  const times = [detailsFetchedAt, liveDetailsAt].filter(
+    (d): d is Date => d !== null,
+  );
+  return {
+    status: 'partial',
+    updatedAt: times.length
+      ? new Date(Math.max(...times.map((d) => d.getTime())))
+      : null,
+  };
+}

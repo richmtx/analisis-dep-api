@@ -419,12 +419,17 @@ export class EnrichmentService {
 
   /**
    * Guarda estadísticas, alineaciones y eventos de un lote. Reemplaza lo que
-   * hubiera de esos partidos y marca details_fetched_at en todos los pedidos,
-   * aunque la API no traiga datos de alguno.
+   * hubiera de esos partidos y los marca a todos, aunque la API no traiga datos
+   * de alguno:
+   * - final (descarga de datos extra, partido terminado): details_fetched_at.
+   * - partial (tarea live, antes o durante el partido): live_details_at. No toca
+   *   details_fetched_at, así la descarga de datos extra hace la versión
+   *   definitiva cuando el partido termina.
    */
-  private async storeDetails(
+  async storeDetails(
     chunk: { id: number; apiId: number }[],
     items: ApiFixtureItem[],
+    mode: 'final' | 'partial' = 'final',
   ): Promise<{ withStatistics: number; lineups: number; events: number }> {
     const ids = chunk.map((f) => f.id);
     const fixtures = await this.dataSource.getRepository(Fixture).find({
@@ -509,7 +514,7 @@ export class EnrichmentService {
       // Si cambiara updated_at, las predicciones guardadas se darían por vencidas
       // (reuse-rules.ts) y se recalcularían todas.
       await m.query(
-        'UPDATE fixtures SET details_fetched_at = ?, updated_at = updated_at WHERE id IN (?)',
+        `UPDATE fixtures SET ${mode === 'final' ? 'details_fetched_at' : 'live_details_at'} = ?, updated_at = updated_at WHERE id IN (?)`,
         [new Date(), ids],
       );
     });

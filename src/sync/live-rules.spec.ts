@@ -3,6 +3,8 @@ import {
   FixtureLiveState,
   WatchCandidate,
   isMeaningfulChange,
+  lineupCheckDue,
+  matchDataStatus,
   liveUpdate,
   liveWatchList,
   missingFromFeed,
@@ -179,5 +181,76 @@ describe('isMeaningfulChange', () => {
   it('un gol o un cambio de estado sí', () => {
     expect(isMeaningfulChange(['elapsed', 'homeGoals'])).toBe(true);
     expect(isMeaningfulChange(['statusShort'])).toBe(true);
+  });
+});
+
+describe('lineupCheckDue (alineaciones antes del inicio)', () => {
+  const c = (
+    statusShort: string,
+    minutesToKickoff: number,
+    lineups: number,
+    lastCheckMinutesAgo: number | null,
+  ) => ({
+    statusShort,
+    kickoffAt: at(minutesToKickoff),
+    lineups,
+    lastCheckAt: lastCheckMinutesAgo === null ? null : at(-lastCheckMinutesAgo),
+  });
+  const due = (x: ReturnType<typeof c>) => lineupCheckDue(x, NOW, 60, 15, 4);
+
+  it('empieza 60 minutos antes del inicio', () => {
+    expect(due(c('NS', 60, 0, null))).toBe(true);
+    expect(due(c('NS', 61, 0, null))).toBe(false);
+  });
+
+  it('cada 15 minutos mientras no estén publicadas', () => {
+    expect(due(c('NS', 40, 0, 14))).toBe(false);
+    expect(due(c('NS', 40, 0, 15))).toBe(true);
+  });
+
+  it('se deja de buscar en cuanto están las dos', () => {
+    expect(due(c('NS', 30, 2, 20))).toBe(false);
+    expect(due(c('NS', 30, 1, 20))).toBe(true);
+  });
+
+  it('un partido en juego o terminado ya no se busca aquí (lo cubre la consulta en vivo)', () => {
+    expect(due(c('1H', -10, 0, null))).toBe(false);
+    expect(due(c('FT', -120, 0, null))).toBe(false);
+  });
+
+  it('un partido sin empezar con la hora pasada se sigue buscando, salvo dato viejo', () => {
+    expect(due(c('NS', -20, 0, null))).toBe(true);
+    expect(due(c('NS', -300, 0, null))).toBe(false);
+  });
+});
+
+describe('matchDataStatus', () => {
+  const t1 = new Date('2026-11-29T01:00:00Z');
+  const t2 = new Date('2026-11-29T02:00:00Z');
+
+  it('antes del inicio: pre_match con la hora de la última búsqueda', () => {
+    expect(matchDataStatus('NS', null, t1)).toEqual({
+      status: 'pre_match',
+      updatedAt: t1,
+    });
+    expect(matchDataStatus('NS', null, null).updatedAt).toBeNull();
+  });
+
+  it('en juego: parcial', () => {
+    expect(matchDataStatus('2H', null, t2)).toEqual({
+      status: 'partial',
+      updatedAt: t2,
+    });
+  });
+
+  it('terminado sin la descarga definitiva: parcial', () => {
+    expect(matchDataStatus('FT', null, t2).status).toBe('partial');
+  });
+
+  it('terminado con la descarga definitiva: final, con su hora', () => {
+    expect(matchDataStatus('FT', t2, t1)).toEqual({
+      status: 'final',
+      updatedAt: t2,
+    });
   });
 });

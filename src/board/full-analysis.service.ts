@@ -10,6 +10,7 @@ import { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsService } from '../predictions/predictions.service';
 import { StandingsService } from '../standings/standings.service';
+import { matchDataStatus } from '../sync/live-rules';
 import { AnalysisService } from './analysis.service';
 import { resolveMarket } from './board.mappers';
 import {
@@ -173,16 +174,13 @@ export class FullAnalysisService {
       }));
   }
 
-  /** Estadísticas, alineaciones y eventos; null si el partido no ha empezado. */
+  /**
+   * Estadísticas, alineaciones y eventos, con su estado (definitivo, parcial o
+   * previo al partido). null solo si el partido se aplazó o canceló.
+   */
   private async matchDetails(f: Fixture): Promise<MatchDetails | null> {
     const state = describeStatus(f.statusShort).state;
-    if (
-      state === 'scheduled' ||
-      state === 'postponed' ||
-      state === 'cancelled'
-    ) {
-      return null;
-    }
+    if (state === 'postponed' || state === 'cancelled') return null;
     const [stats, lineups, events] = await Promise.all([
       this.teamStats.findBy({ fixtureId: f.id }),
       this.lineups.find({
@@ -238,12 +236,28 @@ export class FullAnalysisService {
         substitutes: players.filter((p) => !p.isStarter).map(view),
       };
     };
+    const { status, updatedAt } = matchDataStatus(
+      f.statusShort,
+      f.detailsFetchedAt,
+      f.liveDetailsAt,
+    );
+    const home = lineupOf(f.homeTeamId);
+    const away = lineupOf(f.awayTeamId);
+    const lineupsPublished = Boolean(home && away);
     return {
+      dataStatus: status,
+      updatedAt: updatedAt ? updatedAt.toISOString() : null,
+      lineupsPublished,
+      lineupsMessage: lineupsPublished
+        ? null
+        : status === 'pre_match'
+          ? 'Las alineaciones todavía no están publicadas; suelen salir alrededor de una hora antes del inicio.'
+          : 'API-Football no tiene las alineaciones de este partido.',
       detailsFetchedAt: f.detailsFetchedAt
         ? f.detailsFetchedAt.toISOString()
         : null,
       statistics: { home: statsOf(f.homeTeamId), away: statsOf(f.awayTeamId) },
-      lineups: { home: lineupOf(f.homeTeamId), away: lineupOf(f.awayTeamId) },
+      lineups: { home, away },
       events: events.map(toEventView),
     };
   }
