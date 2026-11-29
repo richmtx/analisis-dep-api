@@ -15,6 +15,9 @@ export interface ApiFixturesParams {
   to?: string;
   team?: string;
   timezone?: string;
+  ids?: string;
+  h2h?: string;
+  last?: string;
 }
 
 export interface ApiFixtureItem {
@@ -24,6 +27,55 @@ export interface ApiFixtureItem {
   /** Goles al momento (o finales). null en partidos no iniciados. */
   goals: ApiHomeAway;
   score: ApiFixtureScore;
+  /** Solo con GET /fixtures?ids= (o ?id=). */
+  events?: ApiFixtureEvent[];
+  lineups?: ApiFixtureLineup[];
+  statistics?: ApiFixtureTeamStatistics[];
+}
+
+/**
+ * Evento del partido. En los cambios (type "subst"), `player` es quien SALE y
+ * `assist` quien ENTRA.
+ */
+export interface ApiFixtureEvent {
+  time: { elapsed: number | null; extra: number | null };
+  team: { id: number | null; name: string | null };
+  player: { id: number | null; name: string | null };
+  assist: { id: number | null; name: string | null };
+  /** "Goal", "Card", "subst", "Var". */
+  type: string;
+  /** "Normal Goal", "Penalty", "Own Goal", "Yellow Card", "Substitution 1"… */
+  detail: string | null;
+  comments: string | null;
+}
+
+export interface ApiLineupPlayer {
+  player: {
+    id: number | null;
+    name: string | null;
+    number: number | null;
+    /** G, D, M, F */
+    pos: string | null;
+    /** "fila:columna" en la formación; null en suplentes. */
+    grid: string | null;
+  };
+}
+
+export interface ApiFixtureLineup {
+  team: { id: number; name: string };
+  coach: { id: number | null; name: string | null } | null;
+  formation: string | null;
+  startXI: ApiLineupPlayer[];
+  substitutes: ApiLineupPlayer[];
+}
+
+/** Valor de una estadística: número, texto ("37%", "1.23") o null. */
+export type ApiStatValue = number | string | null;
+
+export interface ApiFixtureTeamStatistics {
+  team: { id: number; name: string };
+  /** "Shots on Goal", "Ball Possession", "expected_goals"… */
+  statistics: { type: string; value: ApiStatValue }[];
 }
 
 /*

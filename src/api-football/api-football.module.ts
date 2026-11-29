@@ -15,7 +15,8 @@ import { ApiRawResponse } from './entities/api-raw-response.entity';
           config.getOrThrow<ApiFootballConfig>('apiFootball');
         return {
           baseURL: url,
-          timeout: 10000,
+          // /fixtures?ids= con 20 partidos pesa ~800 KB.
+          timeout: 30000,
           headers: { 'x-apisports-key': key },
         };
       },

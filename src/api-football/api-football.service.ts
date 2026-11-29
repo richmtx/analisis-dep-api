@@ -17,6 +17,8 @@ import {
 type Params = Record<string, string | number>;
 
 const MINUTE_MS = 60_000;
+/** Máximo de ids en /fixtures?ids= (la API responde error con 21). */
+export const MAX_IDS_PER_REQUEST = 20;
 
 const leagueQuery = (leagueId: number) =>
   ({ endpoint: '/leagues', params: { id: leagueId } }) as const;
@@ -125,6 +127,46 @@ export class ApiFootballService {
   ): Promise<ApiCallResult<ApiFixturesResponse>> {
     const { endpoint, params } = fixturesQuery(leagueId, season);
     return this.request<ApiFixturesResponse>(endpoint, params, options);
+  }
+
+  /**
+   * GET /fixtures?ids=a-b-c (máximo 20). Cada partido trae además events,
+   * lineups, statistics y players. Sin caché: siempre gasta una solicitud.
+   */
+  getFixturesByIds(
+    apiFixtureIds: number[],
+  ): Promise<ApiCallResult<ApiFixturesResponse>> {
+    if (!apiFixtureIds.length || apiFixtureIds.length > MAX_IDS_PER_REQUEST) {
+      throw new Error(
+        `getFixturesByIds acepta de 1 a ${MAX_IDS_PER_REQUEST} ids (llegaron ${apiFixtureIds.length})`,
+      );
+    }
+    return this.request<ApiFixturesResponse>('/fixtures', {
+      ids: apiFixtureIds.join('-'),
+    });
+  }
+
+  /** GET /fixtures?team=&season=: todos los partidos del equipo en todas sus competiciones. */
+  getTeamFixtures(
+    teamApiId: number,
+    season: number,
+  ): Promise<ApiCallResult<ApiFixturesResponse>> {
+    return this.request<ApiFixturesResponse>('/fixtures', {
+      team: teamApiId,
+      season,
+    });
+  }
+
+  /** GET /fixtures/headtohead?h2h=a-b&last=N: últimos enfrentamientos en cualquier competición. */
+  getHeadToHead(
+    teamApiIdA: number,
+    teamApiIdB: number,
+    last: number,
+  ): Promise<ApiCallResult<ApiFixturesResponse>> {
+    return this.request<ApiFixturesResponse>('/fixtures/headtohead', {
+      h2h: `${teamApiIdA}-${teamApiIdB}`,
+      last,
+    });
   }
 
   /** Solicitudes reales enviadas desde que arrancó el proceso (sin contar /status). */

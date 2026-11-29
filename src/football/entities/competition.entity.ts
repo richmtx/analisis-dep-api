@@ -30,6 +30,14 @@ export class Competition {
   @Column({ type: 'varchar', length: 255, nullable: true })
   logo: string | null;
 
+  /**
+   * true solo para las seis ligas del catálogo (leagues.catalog.ts). Las copas y
+   * competiciones continentales que llegan con los partidos de cada equipo o el
+   * historial entre equipos quedan en false: no son ligas de la app ni del modelo.
+   */
+  @Column({ name: 'is_catalog', default: false })
+  isCatalog: boolean;
+
   @OneToMany(() => Season, (season) => season.competition)
   seasons: Season[];
 

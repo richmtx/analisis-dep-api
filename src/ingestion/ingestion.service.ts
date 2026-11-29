@@ -17,6 +17,8 @@ import { Fixture } from '../football/entities/fixture.entity';
 import { Season } from '../football/entities/season.entity';
 import { Team } from '../football/entities/team.entity';
 import { Venue } from '../football/entities/venue.entity';
+import { SUPPORTED_LEAGUE_IDS } from '../football/leagues.catalog';
+import { isExcludedCompetition } from './excluded-competitions';
 import { RequestPlan, fixturesCacheKey, planRequests } from './request-plan';
 
 /** Respuestas de menos de este tiempo se reutilizan desde api_raw_responses. */
@@ -41,6 +43,18 @@ export interface IngestionSummary {
     /** Respuestas tomadas de api_raw_responses (menos de 24 h). */
     fromCache: number;
   };
+}
+
+/** Resultado de guardar partidos de cualquier competición. */
+export interface StoreSummary {
+  /** Partidos guardados (creados + actualizados). */
+  fixtures: UpsertCount;
+  /** Partidos de competiciones excluidas (amistosos y EXCLUDED_COMPETITIONS). */
+  excluded: number;
+  /** Competiciones que no existían y se crearon (ids de API-Football). */
+  newCompetitions: number[];
+  /** Grupos liga/temporada que no se pudieron guardar. */
+  skipped: { league: number; season: number; name: string; reason: string }[];
 }
 
 export type BatchItemResult =
@@ -277,6 +291,107 @@ export class IngestionService {
     return summary;
   }
 
+  /**
+   * Guarda partidos de cualquier competición (los de un equipo en todas sus
+   * competiciones, o un historial entre equipos). Los agrupa por liga y
+   * temporada; si la competición o la temporada no existen, pide GET /leagues
+   * (con caché de 24 h) para crearlas. Las que no son del catálogo quedan con
+   * is_catalog = false. Las competiciones excluidas
+   * (excluded-competitions.ts: amistosos y torneos de pretemporada) se descartan.
+   */
+  async storeFixtureItems(items: ApiFixtureItem[]): Promise<StoreSummary> {
+    const summary: StoreSummary = {
+      fixtures: { created: 0, updated: 0 },
+      excluded: 0,
+      newCompetitions: [],
+      skipped: [],
+    };
+    const groups = new Map<string, ApiFixtureItem[]>();
+    for (const item of items) {
+      if (isExcludedCompetition(item.league)) {
+        summary.excluded++;
+        continue;
+      }
+      const key = `${item.league.id}:${item.league.season}`;
+      groups.set(key, [...(groups.get(key) ?? []), item]);
+    }
+
+    for (const group of groups.values()) {
+      const { id: leagueId, season: year, name } = group[0].league;
+      const competitions = this.dataSource.getRepository(Competition);
+      const seasons = this.dataSource.getRepository(Season);
+      const comp = await competitions.findOneBy({ apiFootballId: leagueId });
+      const season = comp
+        ? await seasons.findOneBy({ competitionId: comp.id, year })
+        : null;
+
+      // Las ligas del catálogo solo se cargan con la ingesta normal: una temporada
+      // que falta (p. ej. 2019 en un historial entre equipos) no se crea aquí,
+      // porque el modelo lee todos los partidos de esas competiciones.
+      if (SUPPORTED_LEAGUE_IDS.includes(leagueId) && (!comp || !season)) {
+        summary.skipped.push({
+          league: leagueId,
+          season: year,
+          name,
+          reason:
+            'Temporada de una liga del catálogo que no está cargada; solo se carga con la ingesta normal',
+        });
+        continue;
+      }
+
+      let leagueItem: ApiLeagueItem | undefined;
+      let apiSeason: ApiSeason | undefined;
+      try {
+        if (!comp || !season) {
+          const res = await this.apiFootball.getLeague(leagueId, {
+            maxAgeHours: CACHE_MAX_AGE_HOURS,
+          });
+          leagueItem = res.data.response[0];
+          apiSeason = leagueItem?.seasons.find((s) => s.year === year);
+          if (!leagueItem || !apiSeason) {
+            summary.skipped.push({
+              league: leagueId,
+              season: year,
+              name,
+              reason: leagueItem
+                ? `GET /leagues no trae la temporada ${year}`
+                : 'GET /leagues no trae la liga',
+            });
+            continue;
+          }
+        }
+        const count = await this.dataSource.transaction(async (m) => {
+          const competition =
+            comp ?? (await this.upsertCompetition(m, leagueItem!)).entity;
+          const seasonEntity =
+            season ??
+            (await this.upsertSeason(m, competition, apiSeason!)).entity;
+          const teams = await this.upsertTeams(m, group);
+          const venues = await this.upsertVenues(m, group);
+          return this.upsertFixtures(
+            m,
+            group,
+            competition,
+            seasonEntity,
+            teams.byApiId,
+            venues.byKey,
+          );
+        });
+        if (!comp) summary.newCompetitions.push(leagueId);
+        summary.fixtures.created += count.created;
+        summary.fixtures.updated += count.updated;
+      } catch (err) {
+        summary.skipped.push({
+          league: leagueId,
+          season: year,
+          name,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return summary;
+  }
+
   private async upsertCompetition(m: EntityManager, item: ApiLeagueItem) {
     const repo = m.getRepository(Competition);
     const existing = await repo.findOneBy({ apiFootballId: item.league.id });
@@ -286,6 +401,7 @@ export class IngestionService {
       country: item.country.name,
       type: item.league.type,
       logo: item.league.logo ?? null,
+      isCatalog: SUPPORTED_LEAGUE_IDS.includes(item.league.id),
     });
     return {
       entity: await repo.save(entity),

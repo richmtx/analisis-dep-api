@@ -191,6 +191,9 @@ export class PredictionsService {
           .insert()
           .values(preMatchRows)
           .orIgnore()
+          // Con IGNORE puede no insertarse ninguna fila; TypeORM fallaría al
+          // intentar asignar los ids generados a las entidades.
+          .updateEntity(false)
           .execute();
       }
       this.logger.log(

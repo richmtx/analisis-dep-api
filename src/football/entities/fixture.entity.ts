@@ -162,4 +162,11 @@ export class Fixture {
 
   @UpdateDateColumn({ name: 'updated_at', type: 'datetime' })
   updatedAt: Date;
+
+  /**
+   * Cuándo se pidieron estadísticas, alineaciones y eventos (GET /fixtures?ids=).
+   * null si nunca.
+   */
+  @Column({ name: 'details_fetched_at', type: 'datetime', nullable: true })
+  detailsFetchedAt: Date | null;
 }

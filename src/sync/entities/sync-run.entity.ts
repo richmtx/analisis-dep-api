@@ -1,6 +1,11 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
-export const SYNC_TASKS = ['fixtures', 'predictions', 'odds'] as const;
+export const SYNC_TASKS = [
+  'fixtures',
+  'predictions',
+  'odds',
+  'enrichment',
+] as const;
 export type SyncTask = (typeof SYNC_TASKS)[number];
 
 /** schedule = temporizador; startup = puesta al día al arrancar; manual = POST /api/sync/run. */
@@ -41,7 +46,7 @@ export class SyncRun {
   @Column({ length: 20 })
   status: SyncStatus;
 
-  /** fixtures: solicitudes a API-Football. odds: créditos de The Odds API. */
+  /** fixtures y enrichment: solicitudes a API-Football. odds: créditos de The Odds API. */
   @Column({
     name: 'requests_spent',
     type: 'int',

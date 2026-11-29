@@ -53,6 +53,14 @@ export const syncConfig = registerAs('sync', () => ({
     /** Si quedan menos créditos de The Odds API, la captura no corre. */
     minRemainingCredits: envInt('SYNC_ODDS_MIN_REMAINING_CREDITS', 30),
   },
+  enrichment: {
+    enabled: envBool('SYNC_ENRICHMENT_ENABLED', true),
+    intervalMinutes: envInt('SYNC_ENRICHMENT_INTERVAL_MINUTES', 60),
+    /** Solicitudes del día que no toca: quedan para la sincronización normal. */
+    reserveRequests: envInt('SYNC_ENRICHMENT_RESERVE_REQUESTS', 1000),
+    /** Antigüedad máxima de los partidos de cada equipo en la temporada actual. */
+    teamRefreshHours: envInt('SYNC_ENRICHMENT_TEAM_REFRESH_HOURS', 24),
+  },
   /** Si quedan menos solicitudes del día, la sincronización no corre. */
   minRemainingRequests: envInt('SYNC_MIN_REMAINING_REQUESTS', 200),
 }));

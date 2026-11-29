@@ -5,6 +5,7 @@ import { BoardModule } from './board/board.module';
 import { AppConfigModule } from './config/config.module';
 import { DatabaseModule } from './database/database.module';
 import { FootballModule } from './football/football.module';
+import { EnrichmentModule } from './enrichment/enrichment.module';
 import { HealthModule } from './health/health.module';
 import { IngestionModule } from './ingestion/ingestion.module';
 import { JournalModule } from './journal/journal.module';
@@ -22,6 +23,7 @@ import { SyncModule } from './sync/sync.module';
     PredictionsModule,
     BoardModule,
     JournalModule,
+    EnrichmentModule,
     ScheduleModule.forRoot(),
     SyncModule,
   ],

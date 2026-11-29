@@ -140,3 +140,20 @@ export class TaskLock {
     }
   }
 }
+
+/**
+ * Exclusión mutua con cola: cada tarea espera a que termine la anterior. Evita
+ * que dos tareas escriban los mismos partidos, equipos o estadios a la vez.
+ */
+export class Mutex {
+  private tail: Promise<unknown> = Promise.resolve();
+
+  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(fn);
+    this.tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+}

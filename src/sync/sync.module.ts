@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ApiFootballModule } from '../api-football/api-football.module';
 import { Fixture } from '../football/entities/fixture.entity';
+import { EnrichmentModule } from '../enrichment/enrichment.module';
 import { IngestionModule } from '../ingestion/ingestion.module';
 import { OddsModule } from '../odds/odds.module';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
@@ -15,6 +16,7 @@ import { SyncService } from './sync.service';
   imports: [
     ApiFootballModule,
     IngestionModule,
+    EnrichmentModule,
     OddsModule,
     PredictionsModule,
     TypeOrmModule.forFeature([SyncRun, Fixture, PreMatchPrediction]),

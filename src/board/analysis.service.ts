@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, Repository } from 'typeorm';
+import { FixtureTeamStats } from '../enrichment/entities/fixture-team-stats.entity';
 import { Fixture } from '../football/entities/fixture.entity';
 import { OddsService } from '../odds/odds.service';
 import { PredictionsService } from '../predictions/predictions.service';
@@ -16,6 +17,19 @@ import {
   FormMatch,
   recentForm,
 } from './form.util';
+import {
+  HistoryMatch,
+  averageStats,
+  buildAllCompetitionsForm,
+  buildHeadToHead,
+} from './match-history.util';
+
+/** Partidos de la forma en todas las competiciones. */
+const ALL_FORM_LENGTH = 10;
+/** Enfrentamientos que se muestran. */
+const H2H_LENGTH = 5;
+/** Partidos de liga para promediar estadísticas. */
+const STATS_LENGTH = 5;
 
 @Injectable()
 export class AnalysisService {
@@ -24,6 +38,8 @@ export class AnalysisService {
     private readonly fixtures: Repository<Fixture>,
     private readonly predictions: PredictionsService,
     private readonly odds: OddsService,
+    @InjectRepository(FixtureTeamStats)
+    private readonly teamStats: Repository<FixtureTeamStats>,
   ) {}
 
   /** Análisis de un partido por id interno. 503 si el servicio de modelos no responde. */
@@ -43,9 +59,39 @@ export class AnalysisService {
       );
     }
 
-    const [homeForm, awayForm] = await Promise.all([
-      this.formFor(fixture.homeTeamId, fixture.kickoffAt),
-      this.formFor(fixture.awayTeamId, fixture.kickoffAt),
+    const { homeTeamId: h, awayTeamId: a, kickoffAt: k } = fixture;
+    const cid = fixture.competitionId;
+    const [
+      homeForm,
+      awayForm,
+      homeAll,
+      awayAll,
+      meetings,
+      homeStats,
+      awayStats,
+    ] = await Promise.all([
+      this.formFor(h, k, cid),
+      this.formFor(a, k, cid),
+      this.historyOf(
+        [{ homeTeamId: h }, { awayTeamId: h }],
+        k,
+        ALL_FORM_LENGTH,
+      ),
+      this.historyOf(
+        [{ homeTeamId: a }, { awayTeamId: a }],
+        k,
+        ALL_FORM_LENGTH,
+      ),
+      this.historyOf(
+        [
+          { homeTeamId: h, awayTeamId: a },
+          { homeTeamId: a, awayTeamId: h },
+        ],
+        k,
+        H2H_LENGTH,
+      ),
+      this.leagueStatsOf(h, cid, k),
+      this.leagueStatsOf(a, cid, k),
     ]);
 
     const p = result.predictions.get(fixture.id)?.prediction ?? null;
@@ -79,6 +125,15 @@ export class AnalysisService {
         : [],
       likelyScores: dc ? dc.top_scores.slice(0, 4) : [],
       form: { home: homeForm, away: awayForm },
+      formAllCompetitions: {
+        home: buildAllCompetitionsForm(h, homeAll, k, ALL_FORM_LENGTH),
+        away: buildAllCompetitionsForm(a, awayAll, k, ALL_FORM_LENGTH),
+      },
+      headToHead: buildHeadToHead(h, a, meetings, k, H2H_LENGTH),
+      recentLeagueStats: {
+        home: averageStats(homeStats),
+        away: averageStats(awayStats),
+      },
       keyFactors: null,
       absences: null,
       weather: null,
@@ -91,8 +146,10 @@ export class AnalysisService {
     };
   }
 
-  private async formFor(teamId: number, before: Date) {
+  /** Forma solo en la competición del partido (la liga): las copas no cuentan. */
+  private async formFor(teamId: number, before: Date, competitionId: number) {
     const where = {
+      competitionId,
       statusShort: In([...FINISHED_STATUSES]),
       kickoffAt: LessThan(before),
     };
@@ -114,5 +171,58 @@ export class AnalysisService {
       take: FORM_LENGTH * 2,
     });
     return recentForm(teamId, matches, before);
+  }
+
+  /**
+   * Partidos terminados antes de `before` que cumplen alguna de las condiciones
+   * de equipos, en cualquier competición, del más reciente al más antiguo.
+   */
+  private async historyOf(
+    teamConditions: { homeTeamId?: number; awayTeamId?: number }[],
+    before: Date,
+    limit: number,
+  ): Promise<HistoryMatch[]> {
+    const base = {
+      statusShort: In([...FINISHED_STATUSES]),
+      kickoffAt: LessThan(before),
+    };
+    const rows = await this.fixtures.find({
+      where: teamConditions.map((c) => ({ ...base, ...c })),
+      relations: { competition: true, homeTeam: true, awayTeam: true },
+      order: { kickoffAt: 'DESC', id: 'DESC' },
+      // De más por si alguno no trae marcador.
+      take: limit * 2,
+    });
+    return rows.map((f) => ({
+      fixtureId: f.id,
+      kickoffAt: f.kickoffAt,
+      statusShort: f.statusShort,
+      competition: {
+        id: f.competition.apiFootballId,
+        name: f.competition.name,
+      },
+      home: { id: f.homeTeam.id, name: f.homeTeam.name },
+      away: { id: f.awayTeam.id, name: f.awayTeam.name },
+      homeGoals: f.homeGoals,
+      awayGoals: f.awayGoals,
+      penaltyHome: f.penaltyHome,
+      penaltyAway: f.penaltyAway,
+    }));
+  }
+
+  /** Estadísticas del equipo en sus últimos partidos de la liga con datos. */
+  private leagueStatsOf(teamId: number, competitionId: number, before: Date) {
+    return this.teamStats
+      .createQueryBuilder('s')
+      .innerJoin('s.fixture', 'f')
+      .where('s.teamId = :teamId', { teamId })
+      .andWhere('f.competitionId = :competitionId', { competitionId })
+      .andWhere('f.statusShort IN (:...statuses)', {
+        statuses: [...FINISHED_STATUSES],
+      })
+      .andWhere('f.kickoffAt < :before', { before })
+      .orderBy('f.kickoffAt', 'DESC')
+      .limit(STATS_LENGTH)
+      .getMany();
   }
 }

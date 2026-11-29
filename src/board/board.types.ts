@@ -6,6 +6,13 @@
 import type { FixtureStatusView } from '../football/fixture-status';
 import type { SeasonRef } from '../football/seasons.service';
 import type { FormResult } from './form.util';
+import type {
+  AllCompetitionsFormEntry,
+  HeadToHead,
+  StatsAverage,
+} from './match-history.util';
+
+export type { AllCompetitionsFormEntry, HeadToHead, StatsAverage };
 
 export type { FixtureStatusView, SeasonRef };
 
@@ -142,7 +149,20 @@ export interface EventAnalysis {
   expected: ExpectedScore | null;
   propositions: PropositionProbability[];
   likelyScores: ScoreProbability[];
+  /** Forma solo en la liga del partido (W/D/L, del más reciente al más antiguo). */
   form: { home: FormResult[]; away: FormResult[] };
+  /** Extra: últimos 10 partidos de cada equipo en todas las competiciones (G/E/P). */
+  formAllCompetitions: {
+    home: AllCompetitionsFormEntry[];
+    away: AllCompetitionsFormEntry[];
+  };
+  /** Extra: últimos 5 enfrentamientos en cualquier competición y su resumen. */
+  headToHead: HeadToHead;
+  /**
+   * Extra: promedio de tiros, tiros a puerta, posesión y córners de cada equipo
+   * en sus últimos 5 partidos de liga con estadísticas.
+   */
+  recentLeagueStats: { home: StatsAverage; away: StatsAverage };
   keyFactors: null;
   absences: null;
   weather: null;

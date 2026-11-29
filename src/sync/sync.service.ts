@@ -18,6 +18,7 @@ import {
   SUPPORTED_LEAGUE_IDS,
 } from '../football/leagues.catalog';
 import { IngestionService } from '../ingestion/ingestion.service';
+import { EnrichmentService } from '../enrichment/enrichment.service';
 import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsService } from '../predictions/predictions.service';
@@ -29,6 +30,7 @@ import {
   SyncTrigger,
 } from './entities/sync-run.entity';
 import {
+  Mutex,
   TaskLock,
   checkQuota,
   delayUntilDailyRun,
@@ -77,11 +79,15 @@ export class SyncService
     fixtures: new TaskLock(),
     predictions: new TaskLock(),
     odds: new TaskLock(),
+    enrichment: new TaskLock(),
   };
+  /** La sincronización de partidos y la descarga de datos extra no se enciman. */
+  private readonly writeMutex = new Mutex();
   private readonly nextRunAt: Record<SyncTask, Date | null> = {
     fixtures: null,
     predictions: null,
     odds: null,
+    enrichment: null,
   };
   private shuttingDown = false;
 
@@ -92,6 +98,7 @@ export class SyncService
     private readonly apiFootball: ApiFootballService,
     private readonly predictions: PredictionsService,
     private readonly odds: OddsService,
+    private readonly enrichment: EnrichmentService,
     private readonly dataSource: DataSource,
     @InjectRepository(SyncRun)
     private readonly runs: Repository<SyncRun>,
@@ -142,7 +149,7 @@ export class SyncService
     }
   }
 
-  private intervalMs(task: 'fixtures' | 'predictions'): number {
+  private intervalMs(task: Exclude<SyncTask, 'odds'>): number {
     return this.config[task].intervalMinutes * MINUTE_MS;
   }
 
@@ -306,7 +313,9 @@ export class SyncService
           ? await this.syncFixtures()
           : task === 'predictions'
             ? await this.syncPredictions()
-            : await this.syncOdds(row.id);
+            : task === 'odds'
+              ? await this.syncOdds(row.id)
+              : await this.syncEnrichment();
     } catch (err) {
       outcome = {
         ...emptyOutcome('error'),
@@ -340,7 +349,36 @@ export class SyncService
    * temporada se detecta solo. Esa respuesta queda en caché y la reutiliza
    * ingestFixtures: 2 solicitudes por liga.
    */
-  private async syncFixtures(): Promise<TaskOutcome> {
+  private syncFixtures(): Promise<TaskOutcome> {
+    return this.writeMutex.runExclusive(() => this.syncFixturesNow());
+  }
+
+  /**
+   * Estadísticas, alineaciones y eventos; partidos de cada equipo en todas las
+   * competiciones; historial entre equipos. Gasta solo lo que quede arriba de
+   * SYNC_ENRICHMENT_RESERVE_REQUESTS y se reanuda en la siguiente corrida.
+   */
+  private syncEnrichment(): Promise<TaskOutcome> {
+    return this.writeMutex.runExclusive(async () => {
+      const r = await this.enrichment.run();
+      const other = {
+        created:
+          r.headToHead.fixtures.created + r.teamFixtures.fixtures.created,
+        updated:
+          r.headToHead.fixtures.updated + r.teamFixtures.fixtures.updated,
+      };
+      return {
+        ...emptyOutcome(r.status),
+        requestsSpent: r.requestsSpent,
+        fixturesCreated: other.created,
+        fixturesUpdated: other.updated,
+        error: r.status === 'success' ? null : r.message,
+        details: { ...r },
+      };
+    });
+  }
+
+  private async syncFixturesNow(): Promise<TaskOutcome> {
     const remainingBefore = await this.apiFootball.getRemainingToday();
     const quota = checkQuota(remainingBefore, this.config.minRemainingRequests);
     if (!quota.allowed) {
@@ -544,6 +582,9 @@ export class SyncService
             }
           : {
               intervalMinutes: this.config[task].intervalMinutes,
+              ...(task === 'enrichment'
+                ? { reserveRequests: this.config.enrichment.reserveRequests }
+                : {}),
               ...(task === 'predictions'
                 ? { windowHours: this.config.predictions.windowHours }
                 : {}),
@@ -564,6 +605,9 @@ export class SyncService
       tasks,
       apiFootball: await this.quotaToday(now),
       odds: await this.oddsStatus(),
+      enrichment: await this.enrichment.plan().catch((err: unknown) => ({
+        error: errorMessage(err),
+      })),
       preMatchPredictions: await this.preMatchByLeague(now),
     };
   }
@@ -623,7 +667,7 @@ export class SyncService
     const spent = await this.runs
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.requestsSpent), 0)', 'spent')
-      .where('r.task = :task', { task: 'fixtures' })
+      .where('r.task IN (:...tasks)', { tasks: ['fixtures', 'enrichment'] })
       .andWhere('r.startedAt >= :d', { d: utcMidnight })
       .getRawOne<{ spent: string }>();
     const base = {
