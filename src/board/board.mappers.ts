@@ -1,5 +1,6 @@
 import { Fixture } from '../football/entities/fixture.entity';
 import { describeStatus } from '../football/fixture-status';
+import { isLiveStatus } from '../sync/live-rules';
 import { Team } from '../football/entities/team.entity';
 import type { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import {
@@ -180,6 +181,11 @@ export function toSportEvent(
     modelError,
     status: describeStatus(f.statusShort),
     score: scoreOf(f),
+    minute:
+      isLiveStatus(f.statusShort) && f.elapsed !== null
+        ? { elapsed: f.elapsed, extra: f.elapsedExtra }
+        : null,
+    liveUpdatedAt: f.liveUpdatedAt ? f.liveUpdatedAt.toISOString() : null,
     hasPreMatchPrediction,
   };
 }

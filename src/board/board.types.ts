@@ -98,6 +98,13 @@ export interface SportEvent {
   /** Extra: null si el partido no ha empezado. */
   score: ScoreView | null;
   /**
+   * Extra: minuto del partido en juego (elapsed) y compensación (extra, p. ej.
+   * 90+3). null si no está en juego.
+   */
+  minute: { elapsed: number; extra: number | null } | null;
+  /** Extra: ISO 8601 de la última actualización en vivo; null si nunca la tuvo. */
+  liveUpdatedAt: string | null;
+  /**
    * Extra: true si hay pronóstico previo en la bitácora (pre_match_predictions).
    * null en temporadas pasadas.
    */

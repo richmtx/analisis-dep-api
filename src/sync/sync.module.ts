@@ -9,6 +9,7 @@ import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction
 import { PredictionsModule } from '../predictions/predictions.module';
 import { SyncRun } from './entities/sync-run.entity';
 import { SyncController } from './sync.controller';
+import { LiveService } from './live.service';
 import { SyncService } from './sync.service';
 
 /** Tareas programadas: temporada actual, predicciones previas y cuotas diarias. */
@@ -22,6 +23,6 @@ import { SyncService } from './sync.service';
     TypeOrmModule.forFeature([SyncRun, Fixture, PreMatchPrediction]),
   ],
   controllers: [SyncController],
-  providers: [SyncService],
+  providers: [SyncService, LiveService],
 })
 export class SyncModule {}

@@ -19,6 +19,7 @@ import {
 } from '../football/leagues.catalog';
 import { IngestionService } from '../ingestion/ingestion.service';
 import { EnrichmentService } from '../enrichment/enrichment.service';
+import { LiveService, LiveTickResult } from './live.service';
 import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsService } from '../predictions/predictions.service';
@@ -80,7 +81,15 @@ export class SyncService
     predictions: new TaskLock(),
     odds: new TaskLock(),
     enrichment: new TaskLock(),
+    live: new TaskLock(),
   };
+  /** La tarea live y la sincronización de partidos no se enciman. */
+  private readonly liveMutex = new Mutex();
+  /** Última consulta en vivo (también las que no se registran en sync_runs). */
+  private liveLast: (LiveTickResult & { recordedRunId: number | null }) | null =
+    null;
+  /** Consultas en vivo del día UTC, desde que arrancó el proceso. */
+  private liveToday = { utcDay: '', ticks: 0, polls: 0, requests: 0 };
   /** La sincronización de partidos y la descarga de datos extra no se enciman. */
   private readonly writeMutex = new Mutex();
   private readonly nextRunAt: Record<SyncTask, Date | null> = {
@@ -88,6 +97,7 @@ export class SyncService
     predictions: null,
     odds: null,
     enrichment: null,
+    live: null,
   };
   private shuttingDown = false;
 
@@ -99,6 +109,7 @@ export class SyncService
     private readonly predictions: PredictionsService,
     private readonly odds: OddsService,
     private readonly enrichment: EnrichmentService,
+    private readonly live: LiveService,
     private readonly dataSource: DataSource,
     @InjectRepository(SyncRun)
     private readonly runs: Repository<SyncRun>,
@@ -150,12 +161,15 @@ export class SyncService
   }
 
   private intervalMs(task: Exclude<SyncTask, 'odds'>): number {
+    if (task === 'live') return this.config.live.intervalSeconds * 1000;
     return this.config[task].intervalMinutes * MINUTE_MS;
   }
 
   /** Al arrancar: 0 si toca ponerse al día; si no, lo que falta para la siguiente. */
   private initialDelay(task: SyncTask, lastSuccessAt: Date | null): number {
     const now = new Date();
+    // Live arranca de inmediato: sin partidos en juego no gasta nada.
+    if (task === 'live') return 0;
     if (task === 'odds') {
       return delayUntilDailyRun(
         lastSuccessAt,
@@ -187,6 +201,16 @@ export class SyncService
     task: SyncTask,
     trigger: SyncTrigger,
   ): Promise<RunRequestResult> {
+    if (task === 'live') {
+      const row = await this.runLive(trigger);
+      if (row === 'busy' || row === null) {
+        const busy = this.locks.live.isRunning
+          ? this.locks.live
+          : this.locks.fixtures;
+        return { started: false, runningSince: busy.runningSince };
+      }
+      return { started: true, run: row, done: Promise.resolve(row) };
+    }
     const lock = this.locks[task];
     if (lock.isRunning) {
       return { started: false, runningSince: lock.runningSince };
@@ -261,7 +285,7 @@ export class SyncService
     const timer = setTimeout(() => void this.onTimer(task, trigger), delayMs);
     this.scheduler.addTimeout(this.timerName(task), timer);
     this.nextRunAt[task] = at;
-    if (delayMs > 0) {
+    if (delayMs > 0 && task !== 'live') {
       this.logger.log(`Tarea ${task}: siguiente corrida ${at.toISOString()}`);
     }
   }
@@ -272,6 +296,10 @@ export class SyncService
     this.scheduler.deleteTimeout(this.timerName(task));
     this.nextRunAt[task] = null;
     try {
+      if (task === 'live') {
+        await this.runLive(trigger);
+        return;
+      }
       const req = await this.requestRun(task, trigger);
       if (req.started) {
         await req.done;
@@ -350,7 +378,79 @@ export class SyncService
    * ingestFixtures: 2 solicitudes por liga.
    */
   private syncFixtures(): Promise<TaskOutcome> {
-    return this.writeMutex.runExclusive(() => this.syncFixturesNow());
+    return this.writeMutex.runExclusive(() =>
+      this.liveMutex.runExclusive(() => this.syncFixturesNow()),
+    );
+  }
+
+  /**
+   * Una consulta en vivo. Se registra en sync_runs solo si cambió algún partido,
+   * si falló o si se pidió a mano; las demás quedan en liveLast (status).
+   * Devuelve 'busy' si otra consulta sigue en curso, y null si no se registró
+   * (o se omitió porque corre la sincronización de partidos).
+   */
+  private async runLive(
+    trigger: SyncTrigger,
+  ): Promise<SyncRun | null | 'busy'> {
+    if (this.locks.fixtures.isRunning) {
+      this.logger.debug('Live: se omite, corre la sincronización de partidos');
+      return null;
+    }
+    const r = await this.locks.live.run(() =>
+      this.liveMutex.runExclusive(async () => {
+        const startedAt = new Date();
+        let tick: LiveTickResult | null = null;
+        let error: string | null = null;
+        try {
+          tick = await this.live.tick();
+        } catch (err) {
+          error = errorMessage(err);
+          this.logger.error(`Live: ${error}`);
+        }
+        this.countLive(tick);
+        const record =
+          error !== null ||
+          (tick?.changes.length ?? 0) > 0 ||
+          trigger === 'manual';
+        let row: SyncRun | null = null;
+        if (record) {
+          try {
+            row = await this.runs.save(
+              this.runs.create({
+                ...emptyOutcome(
+                  error ? 'error' : tick?.skippedReason ? 'skipped' : 'success',
+                ),
+                task: 'live',
+                trigger,
+                startedAt,
+                finishedAt: new Date(),
+                requestsSpent: tick?.requests ?? null,
+                fixturesUpdated: tick?.changes.length ?? null,
+                error: error ?? tick?.skippedReason ?? null,
+                details: tick ? { ...tick } : null,
+              }),
+            );
+          } catch (err) {
+            this.logger.error(
+              `Live: no se pudo guardar en sync_runs: ${errorMessage(err)}`,
+            );
+          }
+        }
+        if (tick) this.liveLast = { ...tick, recordedRunId: row?.id ?? null };
+        return row;
+      }),
+    );
+    return r.ran ? r.value : 'busy';
+  }
+
+  private countLive(tick: LiveTickResult | null) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.liveToday.utcDay !== day) {
+      this.liveToday = { utcDay: day, ticks: 0, polls: 0, requests: 0 };
+    }
+    this.liveToday.ticks++;
+    if (tick?.polled) this.liveToday.polls++;
+    this.liveToday.requests += tick?.requests ?? 0;
   }
 
   /**
@@ -574,21 +674,28 @@ export class SyncService
         this.lastSuccessfulRun(task),
       ]);
       const schedule =
-        task === 'odds'
+        task === 'live'
           ? {
-              hour: this.config.odds.hour,
-              timeZone: MEXICO_TZ,
-              minRemainingCredits: this.config.odds.minRemainingCredits,
+              intervalSeconds: this.config.live.intervalSeconds,
+              leadMinutes: this.config.live.leadMinutes,
+              lastTick: this.liveLast,
+              today: this.liveToday,
             }
-          : {
-              intervalMinutes: this.config[task].intervalMinutes,
-              ...(task === 'enrichment'
-                ? { reserveRequests: this.config.enrichment.reserveRequests }
-                : {}),
-              ...(task === 'predictions'
-                ? { windowHours: this.config.predictions.windowHours }
-                : {}),
-            };
+          : task === 'odds'
+            ? {
+                hour: this.config.odds.hour,
+                timeZone: MEXICO_TZ,
+                minRemainingCredits: this.config.odds.minRemainingCredits,
+              }
+            : {
+                intervalMinutes: this.config[task].intervalMinutes,
+                ...(task === 'enrichment'
+                  ? { reserveRequests: this.config.enrichment.reserveRequests }
+                  : {}),
+                ...(task === 'predictions'
+                  ? { windowHours: this.config.predictions.windowHours }
+                  : {}),
+              };
       tasks[task] = {
         enabled: this.config[task].enabled,
         ...schedule,
@@ -667,7 +774,9 @@ export class SyncService
     const spent = await this.runs
       .createQueryBuilder('r')
       .select('COALESCE(SUM(r.requestsSpent), 0)', 'spent')
-      .where('r.task IN (:...tasks)', { tasks: ['fixtures', 'enrichment'] })
+      .where('r.task IN (:...tasks)', {
+        tasks: ['fixtures', 'enrichment', 'live'],
+      })
       .andWhere('r.startedAt >= :d', { d: utcMidnight })
       .getRawOne<{ spent: string }>();
     const base = {

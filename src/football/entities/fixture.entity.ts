@@ -169,4 +169,21 @@ export class Fixture {
    */
   @Column({ name: 'details_fetched_at', type: 'datetime', nullable: true })
   detailsFetchedAt: Date | null;
+
+  /** Minuto del partido según la API (status.elapsed). null antes del inicio. */
+  @Column({ type: 'smallint', nullable: true })
+  elapsed: number | null;
+
+  /** Minutos de compensación (status.extra). */
+  @Column({ name: 'elapsed_extra', type: 'smallint', nullable: true })
+  elapsedExtra: number | null;
+
+  /** Última vez que la tarea live actualizó este partido. */
+  @Column({
+    name: 'live_updated_at',
+    type: 'datetime',
+    precision: 3,
+    nullable: true,
+  })
+  liveUpdatedAt: Date | null;
 }

@@ -61,6 +61,14 @@ export const syncConfig = registerAs('sync', () => ({
     /** Antigüedad máxima de los partidos de cada equipo en la temporada actual. */
     teamRefreshHours: envInt('SYNC_ENRICHMENT_TEAM_REFRESH_HOURS', 24),
   },
+  live: {
+    enabled: envBool('SYNC_LIVE_ENABLED', true),
+    intervalSeconds: envInt('SYNC_LIVE_INTERVAL_SECONDS', 60),
+    /** Se empieza a consultar este tiempo antes del inicio. */
+    leadMinutes: envInt('SYNC_LIVE_LEAD_MINUTES', 15),
+    /** Un partido que empezó hace más de esto ya no se vigila (dato viejo). */
+    staleHours: 4,
+  },
   /** Si quedan menos solicitudes del día, la sincronización no corre. */
   minRemainingRequests: envInt('SYNC_MIN_REMAINING_REQUESTS', 200),
 }));

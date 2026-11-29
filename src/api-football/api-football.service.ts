@@ -146,6 +146,18 @@ export class ApiFootballService {
     });
   }
 
+  /**
+   * GET /fixtures?live=262-39-…: partidos en juego de esas ligas (ids separados
+   * por guion). Un partido que ya terminó deja de aparecer. Sin caché.
+   */
+  getLiveFixtures(
+    leagueIds: readonly number[],
+  ): Promise<ApiCallResult<ApiFixturesResponse>> {
+    return this.request<ApiFixturesResponse>('/fixtures', {
+      live: leagueIds.join('-'),
+    });
+  }
+
   /** GET /fixtures?team=&season=: todos los partidos del equipo en todas sus competiciones. */
   getTeamFixtures(
     teamApiId: number,

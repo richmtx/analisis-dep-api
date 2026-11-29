@@ -5,6 +5,7 @@ export const SYNC_TASKS = [
   'predictions',
   'odds',
   'enrichment',
+  'live',
 ] as const;
 export type SyncTask = (typeof SYNC_TASKS)[number];
 
@@ -46,7 +47,7 @@ export class SyncRun {
   @Column({ length: 20 })
   status: SyncStatus;
 
-  /** fixtures y enrichment: solicitudes a API-Football. odds: créditos de The Odds API. */
+  /** fixtures, enrichment y live: solicitudes a API-Football. odds: créditos de The Odds API. */
   @Column({
     name: 'requests_spent',
     type: 'int',

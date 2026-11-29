@@ -16,6 +16,7 @@ export interface ApiFixturesParams {
   team?: string;
   timezone?: string;
   ids?: string;
+  live?: string;
   h2h?: string;
   last?: string;
 }
