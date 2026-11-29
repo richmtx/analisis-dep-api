@@ -6,7 +6,10 @@ import { ModelServiceConfig } from '../config/configuration';
 import { OddsModule } from '../odds/odds.module';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
+import { FixtureTeamStats } from '../enrichment/entities/fixture-team-stats.entity';
+import { PreMatchMarketPrediction } from './entities/pre-match-market-prediction.entity';
 import { PreMatchPrediction } from './entities/pre-match-prediction.entity';
+import { MarketJournalService } from './market-journal.service';
 import { Prediction } from './entities/prediction.entity';
 import { ModelServiceClient } from './model-service.client';
 import { PredictionsService } from './predictions.service';
@@ -25,11 +28,13 @@ import { PredictionsService } from './predictions.service';
     TypeOrmModule.forFeature([
       Prediction,
       PreMatchPrediction,
+      PreMatchMarketPrediction,
+      FixtureTeamStats,
       Competition,
       Fixture,
     ]),
   ],
-  providers: [ModelServiceClient, PredictionsService],
-  exports: [PredictionsService],
+  providers: [ModelServiceClient, PredictionsService, MarketJournalService],
+  exports: [PredictionsService, MarketJournalService],
 })
 export class PredictionsModule {}

@@ -77,10 +77,16 @@ describe('needsSchemaRefresh / requiredSchemaVersion', () => {
     expect(needsSchemaRefresh(3, 2)).toBe(false);
   });
 
-  it('se exige la 2, salvo que el servicio en funcionamiento responda con una menor', () => {
-    expect(requiredSchemaVersion(null)).toBe(TARGET_SCHEMA_VERSION);
+  it('se exige la 3, salvo que el servicio en funcionamiento responda con una menor', () => {
+    expect(TARGET_SCHEMA_VERSION).toBe(3);
+    expect(requiredSchemaVersion(null)).toBe(3);
+    expect(requiredSchemaVersion(3)).toBe(3);
+    expect(requiredSchemaVersion(4)).toBe(3);
+    // Servicio en la 2: se aceptan las guardadas en la 2 (no se piden en cada consulta).
     expect(requiredSchemaVersion(2)).toBe(2);
-    expect(requiredSchemaVersion(3)).toBe(2);
+    expect(needsSchemaRefresh(2, requiredSchemaVersion(2))).toBe(false);
+    // Servicio en la 3: las guardadas en la 2 se vuelven a pedir para traer extra_markets.
+    expect(needsSchemaRefresh(2, requiredSchemaVersion(3))).toBe(true);
     // Servicio viejo: no se pide lo mismo en cada consulta.
     expect(requiredSchemaVersion(1)).toBe(1);
     expect(needsSchemaRefresh(1, requiredSchemaVersion(1))).toBe(false);

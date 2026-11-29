@@ -5,6 +5,7 @@ import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
 import { FINISHED_STATUSES } from '../football/fixture-status';
 import { OddsService } from '../odds/odds.service';
+import { MarketJournalService } from './market-journal.service';
 import { PreMatchPrediction } from './entities/pre-match-prediction.entity';
 import { Prediction } from './entities/prediction.entity';
 import {
@@ -65,6 +66,7 @@ export class PredictionsService {
     @InjectRepository(Fixture)
     private readonly fixtures: Repository<Fixture>,
     private readonly odds: OddsService,
+    private readonly marketJournal: MarketJournalService,
   ) {}
 
   /**
@@ -218,7 +220,33 @@ export class PredictionsService {
       );
     }
 
+    await this.captureMarkets(supported, predictions);
     return result;
+  }
+
+  /**
+   * Bitácora de mercados: guarda los mercados de las predicciones (nuevas o
+   * reutilizadas) de partidos que no han empezado, si cambiaron desde la última
+   * captura. No toca pre_match_predictions. Un error aquí no afecta a las
+   * predicciones.
+   */
+  private async captureMarkets(
+    fixtures: FixtureRef[],
+    predictions: Map<number, StoredPrediction>,
+  ): Promise<void> {
+    const inputs = fixtures.flatMap((f) => {
+      const p = predictions.get(f.id);
+      return p
+        ? [{ fixture: f, prediction: p.prediction, computedAt: p.computedAt }]
+        : [];
+    });
+    try {
+      await this.marketJournal.capture(inputs);
+    } catch (err) {
+      this.logger.error(
+        `No se pudieron guardar los mercados en la bitácora: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /** competitions.id → id de la liga en API-Football. */

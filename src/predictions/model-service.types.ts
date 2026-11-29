@@ -66,6 +66,44 @@ export interface ModelMarket extends ModelOutcomes {
   odds: ModelOutcomes;
 }
 
+/**
+ * Un conteo de extra_markets (córners, tiros a puerta o tarjetas de un equipo o
+ * del partido). Cada mercado trae su propio model_version.
+ */
+export interface ModelCountMarket {
+  model_version: string;
+  /** Valor esperado del conteo. */
+  expected: number;
+  /** P(0), P(1), …; el último valor es P(distribution_max o más). */
+  distribution: number[];
+  distribution_max: number;
+  /** over_3_5, under_3_5, … */
+  lines: Record<string, number>;
+  /** Solo en tarjetas: true si se usó el árbitro del partido. */
+  referee_used?: boolean;
+}
+
+/** Desde response_schema_version 3: solo los mercados aprobados de la liga. */
+export interface ModelExtraMarkets {
+  corners?: {
+    total?: ModelCountMarket;
+    home?: ModelCountMarket;
+    away?: ModelCountMarket;
+  };
+  shots_on_target?: {
+    total?: ModelCountMarket;
+    home?: ModelCountMarket;
+    away?: ModelCountMarket;
+  };
+  cards?: { total?: ModelCountMarket };
+  first_half?: {
+    /** Resultado al descanso. */
+    result?: ModelOutcomes & { model_version: string };
+    /** Goles del primer tiempo. */
+    goals?: ModelCountMarket;
+  };
+}
+
 export interface ModelPrediction {
   /** Id de API-Football. */
   fixture_id: number;
@@ -83,6 +121,11 @@ export interface ModelPrediction {
   dixon_coles: ModelDixonColes;
   market: ModelMarket | null;
   intervals: null;
+  /**
+   * Desde response_schema_version 3. Falta si la liga no tiene mercados
+   * aprobados o si el servicio no pudo calcularlos para este partido.
+   */
+  extra_markets?: ModelExtraMarkets;
 }
 
 export type ModelErrorCode =

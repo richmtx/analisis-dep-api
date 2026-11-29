@@ -39,8 +39,13 @@ export function isPreMatch(fixture: FixtureState, computedAt: Date): boolean {
   );
 }
 
-/** Versión de la respuesta del servicio que trae los mercados de Dixon-Coles. */
-export const TARGET_SCHEMA_VERSION = 2;
+/**
+ * Versión de la respuesta del servicio que se busca tener guardada.
+ * 2: mercados de Dixon-Coles. 3: además extra_markets (córners, tiros a puerta,
+ * tarjetas y primer tiempo aprobados por liga). Se aceptan las dos: con un
+ * servicio que responde 2, se exige 2 (requiredSchemaVersion).
+ */
+export const TARGET_SCHEMA_VERSION = 3;
 
 /**
  * ¿Hay que volver a pedir una predicción guardada porque su respuesta es de una

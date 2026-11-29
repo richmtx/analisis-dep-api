@@ -24,6 +24,7 @@ import { LiveService, LiveTickResult } from './live.service';
 import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsService } from '../predictions/predictions.service';
+import { MarketJournalService } from '../predictions/market-journal.service';
 import {
   SYNC_TASKS,
   SyncRun,
@@ -110,6 +111,7 @@ export class SyncService
     private readonly ingestion: IngestionService,
     private readonly apiFootball: ApiFootballService,
     private readonly predictions: PredictionsService,
+    private readonly marketJournal: MarketJournalService,
     private readonly odds: OddsService,
     private readonly enrichment: EnrichmentService,
     private readonly live: LiveService,
@@ -467,6 +469,8 @@ export class SyncService
   private syncEnrichment(): Promise<TaskOutcome> {
     return this.writeMutex.runExclusive(async () => {
       const r = await this.enrichment.run();
+      // Con las estadísticas definitivas ya se pueden calificar córners, tiros y tarjetas.
+      const marketJournal = await this.gradeMarkets();
       const other = {
         created:
           r.headToHead.fixtures.created + r.teamFixtures.fixtures.created,
@@ -479,9 +483,21 @@ export class SyncService
         fixturesCreated: other.created,
         fixturesUpdated: other.updated,
         error: r.status === 'success' ? null : r.message,
-        details: { ...r },
+        details: { ...r, marketJournal },
       };
     });
+  }
+
+  /** Califica la bitácora de mercados; un error no hace fallar la tarea. */
+  private async gradeMarkets() {
+    try {
+      return await this.marketJournal.gradePending();
+    } catch (err) {
+      this.logger.error(
+        `No se pudo calificar la bitácora de mercados: ${errorMessage(err)}`,
+      );
+      return { error: errorMessage(err) };
+    }
   }
 
   private async syncFixturesNow(): Promise<TaskOutcome> {
@@ -584,6 +600,14 @@ export class SyncService
    * vigentes (PredictionsService) y no gasta solicitudes de API-Football.
    */
   private async syncPredictions(): Promise<TaskOutcome> {
+    const out = await this.predictUpcoming();
+    // Califica los mercados de los partidos que ya terminaron (goles y primer
+    // tiempo en cuanto hay marcador; estadísticas cuando las trae enrichment).
+    const marketJournal = await this.gradeMarkets();
+    return { ...out, details: { ...(out.details ?? {}), marketJournal } };
+  }
+
+  private async predictUpcoming(): Promise<TaskOutcome> {
     const now = new Date();
     const { windowHours } = this.config.predictions;
     const { from, to } = upcomingWindow(now, windowHours);
@@ -617,6 +641,7 @@ export class SyncService
     const before = await this.preMatch.count({ where: { fixtureId: In(ids) } });
     const result = await this.predictions.getForFixtures(upcoming);
     const after = await this.preMatch.count({ where: { fixtureId: In(ids) } });
+    const withMarkets = await this.marketJournal.fixturesWithCaptures(ids);
 
     if (!result.available) {
       return {
@@ -639,6 +664,7 @@ export class SyncService
         windowHours,
         fixturesInWindow: upcoming.length,
         withPreMatchPrediction: after,
+        withMarketCaptures: withMarkets,
         withoutPrediction: result.errors.size,
         errorsByCode,
       },
