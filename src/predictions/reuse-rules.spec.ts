@@ -1,4 +1,10 @@
-import { canReuseSaved, isPreMatch } from './reuse-rules';
+import {
+  TARGET_SCHEMA_VERSION,
+  canReuseSaved,
+  isPreMatch,
+  needsSchemaRefresh,
+  requiredSchemaVersion,
+} from './reuse-rules';
 
 const KICKOFF = new Date('2024-08-17T14:00:00Z');
 const COMPUTED = new Date('2024-08-15T10:00:00.400Z');
@@ -61,4 +67,22 @@ describe('isPreMatch', () => {
       expect(isPreMatch(fixture(status), COMPUTED)).toBe(false);
     },
   );
+});
+
+describe('needsSchemaRefresh / requiredSchemaVersion', () => {
+  it('una predicción guardada sin versión (o con la 1) se vuelve a pedir', () => {
+    expect(needsSchemaRefresh(null, 2)).toBe(true);
+    expect(needsSchemaRefresh(1, 2)).toBe(true);
+    expect(needsSchemaRefresh(2, 2)).toBe(false);
+    expect(needsSchemaRefresh(3, 2)).toBe(false);
+  });
+
+  it('se exige la 2, salvo que el servicio en funcionamiento responda con una menor', () => {
+    expect(requiredSchemaVersion(null)).toBe(TARGET_SCHEMA_VERSION);
+    expect(requiredSchemaVersion(2)).toBe(2);
+    expect(requiredSchemaVersion(3)).toBe(2);
+    // Servicio viejo: no se pide lo mismo en cada consulta.
+    expect(requiredSchemaVersion(1)).toBe(1);
+    expect(needsSchemaRefresh(1, requiredSchemaVersion(1))).toBe(false);
+  });
 });

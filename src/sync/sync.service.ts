@@ -19,6 +19,7 @@ import {
 } from '../football/leagues.catalog';
 import { IngestionService } from '../ingestion/ingestion.service';
 import { EnrichmentService } from '../enrichment/enrichment.service';
+import { StandingsService } from '../standings/standings.service';
 import { LiveService, LiveTickResult } from './live.service';
 import { OddsService } from '../odds/odds.service';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
@@ -68,6 +69,8 @@ interface LeagueSyncResult {
   created?: number;
   updated?: number;
   error?: string;
+  /** "downloaded": se descargó la tabla; "fresh": tenía menos de 3 h; si no, el error. */
+  standings?: string;
 }
 
 @Injectable()
@@ -110,6 +113,7 @@ export class SyncService
     private readonly odds: OddsService,
     private readonly enrichment: EnrichmentService,
     private readonly live: LiveService,
+    private readonly standings: StandingsService,
     private readonly dataSource: DataSource,
     @InjectRepository(SyncRun)
     private readonly runs: Repository<SyncRun>,
@@ -375,7 +379,8 @@ export class SyncService
    * Ingesta con force de la temporada actual de cada liga del catálogo. La
    * temporada actual se toma de GET /leagues (current: true), así el cambio de
    * temporada se detecta solo. Esa respuesta queda en caché y la reutiliza
-   * ingestFixtures: 2 solicitudes por liga.
+   * ingestFixtures: 2 solicitudes por liga, más 1 por la tabla de posiciones si
+   * la guardada tiene 3 h o más.
    */
   private syncFixtures(): Promise<TaskOutcome> {
     return this.writeMutex.runExclusive(() =>
@@ -511,12 +516,24 @@ export class SyncService
           false,
         );
         await this.markCurrentSeason(league, season);
+        // Tabla de posiciones: a lo más una descarga cada 3 h por liga. Si falla,
+        // la liga no cuenta como error; queda anotado en details.
+        let standings: string;
+        try {
+          standings = (await this.standings.refreshIfStale(league, season))
+            ? 'downloaded'
+            : 'fresh';
+        } catch (err) {
+          standings = `error: ${errorMessage(err)}`;
+          this.logger.warn(`Tabla de posiciones ${league}: ${standings}`);
+        }
         leagues.push({
           league,
           season,
           status: 'ok',
           created: summary.fixtures.created,
           updated: summary.fixtures.updated,
+          standings,
         });
       } catch (err) {
         const error = errorMessage(err);

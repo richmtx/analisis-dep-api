@@ -13,7 +13,12 @@ import {
   ModelServiceUnavailableError,
 } from './model-service.client';
 import { ModelPrediction, ModelPredictionError } from './model-service.types';
-import { canReuseSaved, isPreMatch } from './reuse-rules';
+import {
+  canReuseSaved,
+  isPreMatch,
+  needsSchemaRefresh,
+  requiredSchemaVersion,
+} from './reuse-rules';
 
 /** Lo mínimo que se necesita de un partido para pedir su predicción. */
 export interface FixtureRef {
@@ -46,6 +51,8 @@ export type PredictionsResult =
 @Injectable()
 export class PredictionsService {
   private readonly logger = new Logger(PredictionsService.name);
+  /** response_schema_version de la última respuesta del servicio (null = aún no responde). */
+  private serviceSchemaVersion: number | null = null;
 
   constructor(
     private readonly client: ModelServiceClient,
@@ -129,7 +136,14 @@ export class PredictionsService {
     for (const f of supported) {
       const s = savedOf.get(f.id);
       const latest = latestResults.get(f.competitionId) ?? null;
-      if (s && canReuseSaved(f, s.computedAt, latest)) {
+      if (
+        s &&
+        !needsSchemaRefresh(
+          s.responseSchemaVersion,
+          requiredSchemaVersion(this.serviceSchemaVersion),
+        ) &&
+        canReuseSaved(f, s.computedAt, latest)
+      ) {
         predictions.set(f.id, {
           prediction: s.response,
           computedAt: s.computedAt,
@@ -146,6 +160,8 @@ export class PredictionsService {
       // calcula queda después de computedAt y provoca otra predicción.
       const computedAt = new Date();
       const res = await this.client.predict(chunk.map((f) => f.apiFootballId));
+      const schemaVersion = res.response_schema_version ?? 1;
+      this.serviceSchemaVersion = schemaVersion;
       const rows: Partial<Prediction>[] = [];
       const preMatchRows: Partial<PreMatchPrediction>[] = [];
 
@@ -159,7 +175,8 @@ export class PredictionsService {
           response: p,
           computedAt,
         };
-        rows.push(row);
+        // La versión solo va a predictions: pre_match_predictions no se toca.
+        rows.push({ ...row, responseSchemaVersion: schemaVersion });
         if (isPreMatch(fixture, computedAt)) {
           preMatchRows.push({ ...row, kickoffAt: fixture.kickoffAt });
         }

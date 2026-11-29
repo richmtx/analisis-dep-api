@@ -158,6 +158,20 @@ export class ApiFootballService {
     });
   }
 
+  /**
+   * GET /standings?league=&season=: tabla de posiciones (1 solicitud). Sin caché.
+   * La forma se convierte en standings-parser.ts.
+   */
+  getStandings(
+    leagueId: number,
+    season: number,
+  ): Promise<ApiCallResult<ApiFootballEnvelope<unknown, unknown>>> {
+    return this.request<ApiFootballEnvelope<unknown, unknown>>('/standings', {
+      league: leagueId,
+      season,
+    });
+  }
+
   /** GET /fixtures?team=&season=: todos los partidos del equipo en todas sus competiciones. */
   getTeamFixtures(
     teamApiId: number,

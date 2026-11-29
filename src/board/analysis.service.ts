@@ -177,6 +177,23 @@ export class AnalysisService {
    * Partidos terminados antes de `before` que cumplen alguna de las condiciones
    * de equipos, en cualquier competición, del más reciente al más antiguo.
    */
+  /** Últimos `limit` enfrentamientos entre los equipos del partido, antes de su inicio. */
+  async headToHeadFor(
+    fixture: { homeTeamId: number; awayTeamId: number; kickoffAt: Date },
+    limit: number,
+  ) {
+    const { homeTeamId: h, awayTeamId: a, kickoffAt: k } = fixture;
+    const meetings = await this.historyOf(
+      [
+        { homeTeamId: h, awayTeamId: a },
+        { homeTeamId: a, awayTeamId: h },
+      ],
+      k,
+      limit,
+    );
+    return buildHeadToHead(h, a, meetings, k, limit);
+  }
+
   private async historyOf(
     teamConditions: { homeTeamId?: number; awayTeamId?: number }[],
     before: Date,

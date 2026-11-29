@@ -38,3 +38,28 @@ export function isPreMatch(fixture: FixtureState, computedAt: Date): boolean {
     computedAt.getTime() < fixture.kickoffAt.getTime()
   );
 }
+
+/** Versión de la respuesta del servicio que trae los mercados de Dixon-Coles. */
+export const TARGET_SCHEMA_VERSION = 2;
+
+/**
+ * ¿Hay que volver a pedir una predicción guardada porque su respuesta es de una
+ * versión anterior a la requerida? Las guardadas sin versión cuentan como 1.
+ */
+export function needsSchemaRefresh(
+  storedVersion: number | null,
+  requiredVersion: number,
+): boolean {
+  return (storedVersion ?? 1) < requiredVersion;
+}
+
+/**
+ * Versión que se exige: la objetivo, salvo que el servicio en funcionamiento
+ * responda con una menor (si no, se pediría lo mismo en cada consulta).
+ */
+export function requiredSchemaVersion(serviceVersion: number | null): number {
+  return Math.min(
+    TARGET_SCHEMA_VERSION,
+    serviceVersion ?? TARGET_SCHEMA_VERSION,
+  );
+}

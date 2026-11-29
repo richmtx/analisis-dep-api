@@ -4,6 +4,7 @@ import { ApiFootballModule } from '../api-football/api-football.module';
 import { Fixture } from '../football/entities/fixture.entity';
 import { EnrichmentModule } from '../enrichment/enrichment.module';
 import { IngestionModule } from '../ingestion/ingestion.module';
+import { StandingsModule } from '../standings/standings.module';
 import { OddsModule } from '../odds/odds.module';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { PredictionsModule } from '../predictions/predictions.module';
@@ -17,6 +18,7 @@ import { SyncService } from './sync.service';
   imports: [
     ApiFootballModule,
     IngestionModule,
+    StandingsModule,
     EnrichmentModule,
     OddsModule,
     PredictionsModule,

@@ -18,6 +18,45 @@ export interface ModelDixonColes extends ModelOutcomes {
   over_2_5: number;
   btts: number;
   top_scores: { home: number; away: number; probability: number }[];
+  /** Desde response_schema_version 2: mercados de la misma matriz de marcadores. */
+  score_matrix?: ModelScoreMatrix;
+  /** over_0_5, under_0_5 … over_4_5, under_4_5 */
+  totals?: Record<string, number>;
+  team_totals?: { home: ModelTeamTotals; away: ModelTeamTotals };
+  double_chance?: {
+    home_or_draw: number;
+    home_or_away: number;
+    draw_or_away: number;
+  };
+  /** Probabilidad de que cada equipo deje su portería en cero. */
+  clean_sheet?: { home: number; away: number };
+  /** Diferencia local − visitante. */
+  margin?: {
+    away_3_plus: number;
+    away_2: number;
+    away_1: number;
+    draw: number;
+    home_1: number;
+    home_2: number;
+    home_3_plus: number;
+  };
+}
+
+export interface ModelScoreMatrix {
+  /** La cuadrícula va de 0 a max_goals goles por equipo. */
+  max_goals: number;
+  /** probabilities[local][visitante] */
+  probabilities: number[][];
+  /** Marcadores con más de max_goals goles de algún equipo. */
+  other: number;
+}
+
+/** Goles de un equipo: 0, 1, 2, 3 o más. */
+export interface ModelTeamTotals {
+  '0': number;
+  '1': number;
+  '2': number;
+  '3_plus': number;
 }
 
 /** Cuota de cierre de Pinnacle sin margen. null si el partido no está en el CSV de cuotas. */
@@ -62,6 +101,8 @@ export interface ModelPredictionError {
 /** POST /predictions */
 export interface ModelPredictionsResponse {
   model_version: string;
+  /** Forma de la respuesta; falta en servicios anteriores (= 1). */
+  response_schema_version?: number;
   predictions: ModelPrediction[];
   errors: ModelPredictionError[];
 }

@@ -36,4 +36,17 @@ export class Prediction {
 
   @Column({ name: 'computed_at', type: 'datetime', precision: 6 })
   computedAt: Date;
+
+  /**
+   * response_schema_version del servicio al pedirla (viene en el sobre de
+   * POST /predictions, no en cada predicción). null = guardada antes de existir
+   * este campo: cuenta como versión 1, sin los mercados de Dixon-Coles.
+   */
+  @Column({
+    name: 'response_schema_version',
+    type: 'smallint',
+    unsigned: true,
+    nullable: true,
+  })
+  responseSchemaVersion: number | null;
 }
