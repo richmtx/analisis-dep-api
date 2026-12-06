@@ -35,6 +35,42 @@ export class JournalService {
    * El resumen cubre todos los filtrados, no solo la página.
    */
   async list(q: JournalQuery): Promise<JournalPage> {
+    const entries = await this.entries({ league: q.league, season: q.season });
+    const summary = summarize(
+      entries.map((e) => ({
+        model: e.model,
+        market: e.market,
+        outcome: e.result,
+        group: e.metricsGroup,
+      })),
+    );
+    const selected = selectGroup(entries, q.group);
+    const total = selected.length;
+    const start = (q.page - 1) * q.pageSize;
+    return {
+      filters: {
+        league: q.league ?? null,
+        season: q.season ?? null,
+        group: q.group ?? null,
+      },
+      summary,
+      page: q.page,
+      pageSize: q.pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
+      items: selected.slice(start, start + q.pageSize),
+    };
+  }
+
+  /**
+   * Todas las entradas de la bitácora (sin paginar) con su mercado de
+   * comparación y resultado. También la usa /api/performance.
+   */
+  async entries(filter: {
+    league?: number;
+    season?: number;
+  }): Promise<JournalEntry[]> {
+    const q = filter;
     const qb = this.preMatch
       .createQueryBuilder('p')
       .innerJoinAndSelect('p.fixture', 'f')
@@ -60,34 +96,9 @@ export class JournalService {
       this.phasesBySeason(forecasts),
       this.snapshotsByFixture(forecasts),
     ]);
-    const entries = forecasts.map((p) =>
+    return forecasts.map((p) =>
       this.toEntry(p, phases, snapshots.get(p.fixtureId) ?? []),
     );
-
-    const summary = summarize(
-      entries.map((e) => ({
-        model: e.model,
-        market: e.market,
-        outcome: e.result,
-        group: e.metricsGroup,
-      })),
-    );
-    const selected = selectGroup(entries, q.group);
-    const total = selected.length;
-    const start = (q.page - 1) * q.pageSize;
-    return {
-      filters: {
-        league: q.league ?? null,
-        season: q.season ?? null,
-        group: q.group ?? null,
-      },
-      summary,
-      page: q.page,
-      pageSize: q.pageSize,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / q.pageSize)),
-      items: selected.slice(start, start + q.pageSize),
-    };
   }
 
   private toEntry(

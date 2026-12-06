@@ -22,6 +22,6 @@ import { JournalService } from './journal.service';
   ],
   controllers: [JournalController],
   providers: [JournalService, JournalMarketsService],
-  exports: [JournalMarketsService],
+  exports: [JournalMarketsService, JournalService],
 })
 export class JournalModule {}

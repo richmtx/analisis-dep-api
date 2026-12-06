@@ -35,6 +35,6 @@ import { PredictionsService } from './predictions.service';
     ]),
   ],
   providers: [ModelServiceClient, PredictionsService, MarketJournalService],
-  exports: [PredictionsService, MarketJournalService],
+  exports: [PredictionsService, MarketJournalService, ModelServiceClient],
 })
 export class PredictionsModule {}

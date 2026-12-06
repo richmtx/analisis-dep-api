@@ -54,6 +54,18 @@ export class ModelServiceClient {
     );
   }
 
+  /**
+   * GET /performance: evaluación histórica del modelo (reports/desempeno.json
+   * del servicio). Responde 503 si el servicio no tiene el archivo.
+   */
+  getPerformance(): Promise<Record<string, unknown>> {
+    return this.call(() =>
+      this.http.get<Record<string, unknown>>('/performance', {
+        timeout: 15000,
+      }),
+    );
+  }
+
   private async call<T>(send: () => Observable<AxiosResponse<T>>): Promise<T> {
     try {
       const res = await firstValueFrom(send());
