@@ -66,6 +66,29 @@ export class ModelServiceClient {
     );
   }
 
+  /** GET /ratings?league=&date=: fuerza de cada equipo de la temporada actual. */
+  getRatings(league: number, date: string): Promise<Record<string, unknown>> {
+    return this.call(() =>
+      this.http.get<Record<string, unknown>>('/ratings', {
+        params: { league, date },
+        timeout: 30000,
+      }),
+    );
+  }
+
+  /** GET /ratings/history?league=&team=a,b: evolución semanal de uno o dos equipos. */
+  getRatingsHistory(
+    league: number,
+    teamApiIds: number[],
+  ): Promise<Record<string, unknown>> {
+    return this.call(() =>
+      this.http.get<Record<string, unknown>>('/ratings/history', {
+        params: { league, team: teamApiIds.join(',') },
+        timeout: 30000,
+      }),
+    );
+  }
+
   private async call<T>(send: () => Observable<AxiosResponse<T>>): Promise<T> {
     try {
       const res = await firstValueFrom(send());

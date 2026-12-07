@@ -9,6 +9,7 @@ import { EnrichmentModule } from './enrichment/enrichment.module';
 import { HealthModule } from './health/health.module';
 import { IngestionModule } from './ingestion/ingestion.module';
 import { JournalModule } from './journal/journal.module';
+import { CompareModule } from './compare/compare.module';
 import { PerformanceModule } from './performance/performance.module';
 import { PicksModule } from './picks/picks.module';
 import { PredictionsModule } from './predictions/predictions.module';
@@ -27,6 +28,7 @@ import { SyncModule } from './sync/sync.module';
     JournalModule,
     PicksModule,
     PerformanceModule,
+    CompareModule,
     EnrichmentModule,
     ScheduleModule.forRoot(),
     SyncModule,

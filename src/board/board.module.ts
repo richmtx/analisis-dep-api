@@ -30,5 +30,6 @@ import { FullAnalysisService } from './full-analysis.service';
   ],
   controllers: [BoardController],
   providers: [BoardService, AnalysisService, FullAnalysisService],
+  exports: [AnalysisService],
 })
 export class BoardModule {}
