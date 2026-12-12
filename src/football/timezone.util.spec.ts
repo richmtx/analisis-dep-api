@@ -1,4 +1,8 @@
-import { MEXICO_TZ, utcRangeForLocalDay } from './timezone.util';
+import {
+  MEXICO_TZ,
+  localDateTimeOf,
+  utcRangeForLocalDay,
+} from './timezone.util';
 
 /** Día en hora de México al que pertenece un instante UTC, según utcRangeForLocalDay. */
 function inMexicoDay(iso: string, day: string): boolean {
@@ -28,5 +32,29 @@ describe('utcRangeForLocalDay (America/Mexico_City)', () => {
     expect(utcRangeForLocalDay('2022-08-13', MEXICO_TZ).start).toEqual(
       new Date('2022-08-13T05:00:00Z'),
     );
+  });
+});
+
+describe('localDateTimeOf (America/Mexico_City)', () => {
+  it('fecha, hora e ISO con desfase en hora de México', () => {
+    expect(
+      localDateTimeOf(new Date('2026-12-13T14:00:00Z'), MEXICO_TZ),
+    ).toEqual({
+      date: '2026-12-13',
+      time: '08:00',
+      iso: '2026-12-13T08:00:00-06:00',
+    });
+  });
+
+  it('antes de las 06:00 UTC cae el día anterior', () => {
+    expect(
+      localDateTimeOf(new Date('2026-12-13T03:30:00Z'), MEXICO_TZ),
+    ).toMatchObject({ date: '2026-12-12', time: '21:30' });
+  });
+
+  it('en 2022 con horario de verano el desfase es -05:00', () => {
+    expect(
+      localDateTimeOf(new Date('2022-08-13T17:00:00Z'), MEXICO_TZ).iso,
+    ).toBe('2022-08-13T12:00:00-05:00');
   });
 });

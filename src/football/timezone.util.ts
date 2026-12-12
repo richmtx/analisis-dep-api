@@ -26,6 +26,31 @@ export function localDateOf(at: Date, timeZone: string): string {
   }).format(at);
 }
 
+export interface LocalDateTime {
+  /** YYYY-MM-DD en la zona. */
+  date: string;
+  /** HH:mm (24 h) en la zona. */
+  time: string;
+  /** ISO 8601 con el desfase de la zona, p. ej. 2026-12-13T08:00:00-06:00. */
+  iso: string;
+}
+
+/** Fecha, hora e ISO con desfase de `at` en la zona dada. */
+export function localDateTimeOf(at: Date, timeZone: string): LocalDateTime {
+  const ts = Math.floor(at.getTime() / 1000) * 1000;
+  const offset = offsetMs(ts, timeZone);
+  // El instante desplazado, leído en UTC, da la hora local.
+  const local = new Date(ts + offset).toISOString(); // YYYY-MM-DDTHH:mm:ss.sssZ
+  const mins = Math.round(Math.abs(offset) / 60_000);
+  const sign = offset < 0 ? '-' : '+';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: local.slice(0, 10),
+    time: local.slice(11, 16),
+    iso: `${local.slice(0, 19)}${sign}${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`,
+  };
+}
+
 function localMidnightToUtc(
   y: number,
   m: number,

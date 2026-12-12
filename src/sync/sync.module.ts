@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ApiFootballModule } from '../api-football/api-football.module';
 import { Fixture } from '../football/entities/fixture.entity';
+import { FootballModule } from '../football/football.module';
 import { EnrichmentModule } from '../enrichment/enrichment.module';
 import { IngestionModule } from '../ingestion/ingestion.module';
 import { StandingsModule } from '../standings/standings.module';
@@ -17,6 +18,7 @@ import { SyncService } from './sync.service';
 @Module({
   imports: [
     ApiFootballModule,
+    FootballModule,
     IngestionModule,
     StandingsModule,
     EnrichmentModule,

@@ -13,6 +13,7 @@ import { CompareModule } from './compare/compare.module';
 import { PerformanceModule } from './performance/performance.module';
 import { PicksModule } from './picks/picks.module';
 import { PredictionsModule } from './predictions/predictions.module';
+import { ScenariosModule } from './scenarios/scenarios.module';
 import { SyncModule } from './sync/sync.module';
 
 @Module({
@@ -29,6 +30,7 @@ import { SyncModule } from './sync/sync.module';
     PicksModule,
     PerformanceModule,
     CompareModule,
+    ScenariosModule,
     EnrichmentModule,
     ScheduleModule.forRoot(),
     SyncModule,

@@ -69,6 +69,8 @@ interface LeagueSyncResult {
   status: 'ok' | 'error';
   created?: number;
   updated?: number;
+  /** Resultados nuevos guardados (invalidan la simulación de Escenarios de la liga). */
+  newResults?: number;
   error?: string;
   /** "downloaded": se descargó la tabla; "fresh": tenía menos de 3 h; si no, el error. */
   standings?: string;
@@ -550,6 +552,7 @@ export class SyncService
           status: 'ok',
           created: summary.fixtures.created,
           updated: summary.fixtures.updated,
+          newResults: summary.fixtures.newResults,
           standings,
         });
       } catch (err) {

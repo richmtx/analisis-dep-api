@@ -14,6 +14,7 @@ import {
 } from '../api-football/models';
 import { Competition } from '../football/entities/competition.entity';
 import { Fixture } from '../football/entities/fixture.entity';
+import { FixtureResultEvents, isNewResult } from '../football/fixture-result';
 import { Season } from '../football/entities/season.entity';
 import { Team } from '../football/entities/team.entity';
 import { Venue } from '../football/entities/venue.entity';
@@ -29,6 +30,11 @@ export interface UpsertCount {
   updated: number;
 }
 
+export interface FixtureUpsertCount extends UpsertCount {
+  /** Partidos que quedaron con un resultado nuevo (jugados o con marcador corregido). */
+  newResults: number;
+}
+
 export interface IngestionSummary {
   league: number;
   season: number;
@@ -36,7 +42,7 @@ export interface IngestionSummary {
   seasonRow: 'created' | 'updated';
   teams: UpsertCount;
   venues: UpsertCount;
-  fixtures: UpsertCount;
+  fixtures: FixtureUpsertCount;
   apiRequests: {
     /** Solicitudes reales a API-Football (cuentan contra el límite diario). */
     spent: number;
@@ -86,6 +92,7 @@ export class IngestionService {
   constructor(
     private readonly apiFootball: ApiFootballService,
     private readonly dataSource: DataSource,
+    private readonly results: FixtureResultEvents,
   ) {}
 
   /**
@@ -162,6 +169,8 @@ export class IngestionService {
     this.logger.log(
       `Ingesta ${leagueId}/${seasonYear}: ${JSON.stringify(summary)}`,
     );
+    // Después del commit: quien lea la base ya ve el resultado nuevo.
+    if (summary.fixtures.newResults > 0) this.results.resultSaved(leagueId);
     return summary;
   }
 
@@ -378,6 +387,7 @@ export class IngestionService {
           );
         });
         if (!comp) summary.newCompetitions.push(leagueId);
+        if (count.newResults > 0) this.results.resultSaved(leagueId);
         summary.fixtures.created += count.created;
         summary.fixtures.updated += count.updated;
       } catch (err) {
@@ -515,18 +525,24 @@ export class IngestionService {
     season: Season,
     teams: Map<number, Team>,
     venues: Map<string, Venue>,
-  ): Promise<UpsertCount> {
+  ): Promise<FixtureUpsertCount> {
     const repo = m.getRepository(Fixture);
     const ids = items.map((i) => i.fixture.id);
     const existing = ids.length
       ? await repo.findBy({ apiFootballId: In(ids) })
       : [];
     const byApiId = new Map(existing.map((f) => [f.apiFootballId, f]));
-    const count: UpsertCount = { created: 0, updated: 0 };
+    const count: FixtureUpsertCount = { created: 0, updated: 0, newResults: 0 };
 
     const toSave = items.map(({ fixture, league, teams: t, goals, score }) => {
       const current = byApiId.get(fixture.id);
       count[current ? 'updated' : 'created']++;
+      const after = {
+        statusShort: fixture.status.short,
+        homeGoals: goals.home,
+        awayGoals: goals.away,
+      };
+      if (isNewResult(current, after)) count.newResults++;
       const key = venueKey(fixture.venue);
       // teams.*.winner no se guarda: en PEN indica el ganador de la tanda, no del partido.
       return repo.merge(current ?? repo.create(), {

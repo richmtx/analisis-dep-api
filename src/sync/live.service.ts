@@ -10,6 +10,7 @@ import { ApiFixtureItem } from '../api-football/models';
 import { SyncConfig } from '../config/configuration';
 import { EnrichmentService } from '../enrichment/enrichment.service';
 import { Fixture } from '../football/entities/fixture.entity';
+import { FixtureResultEvents, isNewResult } from '../football/fixture-result';
 import {
   LIVE_STATUSES,
   NOT_STARTED_STATUSES,
@@ -74,6 +75,7 @@ export class LiveService {
     @InjectRepository(Fixture)
     private readonly fixtures: Repository<Fixture>,
     private readonly enrichment: EnrichmentService,
+    private readonly results: FixtureResultEvents,
   ) {
     this.config = config.getOrThrow<SyncConfig>('sync');
   }
@@ -279,7 +281,7 @@ export class LiveService {
     if (!items.length) return;
     const rows = await this.fixtures
       .createQueryBuilder('f')
-      .innerJoin('f.competition', 'c')
+      .innerJoinAndSelect('f.competition', 'c')
       .where('c.isCatalog = 1')
       .andWhere('f.apiFootballId IN (:...ids)', {
         ids: items.map((i) => i.fixture.id),
@@ -302,6 +304,9 @@ export class LiveService {
         continue;
       }
       await this.fixtures.update(f.id, { ...u.state, liveUpdatedAt: now });
+      if (isNewResult(before, u.state)) {
+        this.results.resultSaved(f.competition.apiFootballId);
+      }
       if (!isMeaningfulChange(u.changed)) {
         result.minuteUpdates++;
         continue;

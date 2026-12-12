@@ -5,6 +5,7 @@ import { Fixture } from './entities/fixture.entity';
 import { Season } from './entities/season.entity';
 import { Team } from './entities/team.entity';
 import { Venue } from './entities/venue.entity';
+import { FixtureResultEvents } from './fixture-result';
 import { FixturesController } from './fixtures.controller';
 import { FixturesService } from './fixtures.service';
 import { LeaguesController } from './leagues.controller';
@@ -15,7 +16,7 @@ import { SeasonsService } from './seasons.service';
     TypeOrmModule.forFeature([Competition, Season, Team, Venue, Fixture]),
   ],
   controllers: [FixturesController, LeaguesController],
-  providers: [FixturesService, SeasonsService],
-  exports: [TypeOrmModule, SeasonsService],
+  providers: [FixturesService, SeasonsService, FixtureResultEvents],
+  exports: [TypeOrmModule, SeasonsService, FixtureResultEvents],
 })
 export class FootballModule {}
