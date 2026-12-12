@@ -185,6 +185,7 @@ export class JournalService {
       .andWhere('o.capturedAt < f.kickoffAt')
       .getMany();
     for (const s of rows) {
+      if (s.fixtureId === null) continue; // no pasa: se filtró por fixtureId
       out.set(s.fixtureId, [...(out.get(s.fixtureId) ?? []), s]);
     }
     return out;

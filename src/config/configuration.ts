@@ -86,6 +86,11 @@ export const oddsApiConfig = registerAs('oddsApi', () => ({
   preferredBookmaker: 'pinnacle',
   /** Diferencia máxima entre la hora de The Odds API y la de API-Football. */
   matchToleranceHours: envInt('ODDS_MATCH_TOLERANCE_HOURS', 6),
+  /**
+   * Las copas europeas se piden solo si alguna tiene un partido sin empezar en
+   * las próximas horas: así no se gasta un crédito en días sin jornada.
+   */
+  cupWindowHours: envInt('ODDS_CUP_WINDOW_HOURS', 48),
 }));
 
 export type AppConfig = ReturnType<typeof appConfig>;

@@ -12,23 +12,63 @@ import { Fixture } from '../../football/entities/fixture.entity';
 /**
  * Captura de cuotas h2h de The Odds API para un partido. Nunca se sobrescribe:
  * cada captura es una fila nueva.
+ *
+ * En las copas europeas, un evento que no se pudo emparejar se guarda sin
+ * partido (fixtureId null) y con el motivo en linkWarning; se liga solo si una
+ * captura posterior del mismo evento sí empareja.
  */
 @Entity('odds_snapshots')
 @Index('idx_odds_snapshots_fixture_captured', ['fixtureId', 'capturedAt'])
+@Index('idx_odds_snapshots_event_captured', ['oddsEventId', 'capturedAt'])
 export class OddsSnapshot {
   @PrimaryGeneratedColumn({ unsigned: true })
   id: number;
 
-  @Column({ name: 'fixture_id', unsigned: true })
-  fixtureId: number;
+  /** null: evento de una copa europea que no se pudo emparejar (ver linkWarning). */
+  @Column({ name: 'fixture_id', type: 'int', unsigned: true, nullable: true })
+  fixtureId: number | null;
 
-  @ManyToOne(() => Fixture, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Fixture, { onDelete: 'CASCADE', nullable: true })
   @JoinColumn({ name: 'fixture_id' })
-  fixture: Fixture;
+  fixture: Fixture | null;
 
   /** Id del evento en The Odds API. */
   @Column({ name: 'odds_event_id', length: 64 })
   oddsEventId: string;
+
+  /** Competición en The Odds API (null en capturas anteriores a 2026-12-12). */
+  @Column({ name: 'sport_key', type: 'varchar', length: 64, nullable: true })
+  sportKey: string | null;
+
+  /** Local y visitante como los nombra The Odds API. */
+  @Column({
+    name: 'odds_home_team',
+    type: 'varchar',
+    length: 100,
+    nullable: true,
+  })
+  oddsHomeTeam: string | null;
+
+  @Column({
+    name: 'odds_away_team',
+    type: 'varchar',
+    length: 100,
+    nullable: true,
+  })
+  oddsAwayTeam: string | null;
+
+  /** Hora de inicio según The Odds API. */
+  @Column({ name: 'commence_time', type: 'datetime', nullable: true })
+  commenceTime: Date | null;
+
+  /** Por qué no se ligó a un partido; null si está ligado. */
+  @Column({
+    name: 'link_warning',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  linkWarning: string | null;
 
   /** "pinnacle" o "average" (promedio de las casas de `bookmakers`). */
   @Column({ length: 40 })

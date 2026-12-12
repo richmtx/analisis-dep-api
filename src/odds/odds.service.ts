@@ -6,10 +6,16 @@ import { ApiRawResponse } from '../api-football/entities/api-raw-response.entity
 import { OddsApiConfig } from '../config/configuration';
 import { NOT_STARTED_STATUSES } from '../football/fixture-status';
 import { SUPPORTED_LEAGUES } from '../football/leagues.catalog';
+import { EUROPEAN_CUPS } from '../football/european-cups.catalog';
 import { OddsSnapshot } from './entities/odds-snapshot.entity';
 import { latestCaptureBefore, chooseMarket, removeMargin } from './market';
 import { OddsApiClient, OddsApiEvent, OddsQuota } from './odds-api.client';
-import { ODDS_SPORT_KEYS, ODDS_TEAM_ALIASES } from './odds.catalog';
+import {
+  ODDS_CUP_SPORT_KEYS,
+  ODDS_SPORT_KEYS,
+  oddsAliasesFor,
+} from './odds.catalog';
+import { QuoteRef, dropUnchanged } from './snapshot-dedupe';
 import { FixtureCandidate, LeagueTeam, matchEvent } from './team-matching';
 
 const HOUR_MS = 3_600_000;
@@ -25,7 +31,13 @@ export interface UnmatchedEvent {
 export interface LeagueCapture {
   league: number;
   sportKey: string;
-  status: 'ok' | 'error' | 'skipped';
+  /**
+   * no_upcoming: copa europea sin partidos en las próximas horas; no se pidió
+   * (no gasta créditos) y no cuenta como problema.
+   */
+  status: 'ok' | 'error' | 'skipped' | 'no_upcoming';
+  /** true en las copas europeas (EUROPEAN_CUPS). */
+  cup: boolean;
   /** Eventos que devolvió /odds. */
   events: number;
   /** Ya empezados: sus cuotas son en vivo y no se guardan. */
@@ -34,6 +46,12 @@ export interface LeagueCapture {
   /** Emparejados sin cuotas h2h de ninguna casa. */
   withoutOdds: number;
   saved: number;
+  /** De los guardados, los que quedaron sin partido y con aviso (solo copas). */
+  savedUnlinked: number;
+  /** No se guardaron porque repiten la última captura del evento (solo copas). */
+  unchanged: number;
+  /** Capturas anteriores sin partido que esta corrida pudo ligar (solo copas). */
+  relinked: number;
   pinnacle: number;
   average: number;
   /** Nombres de The Odds API sin equivalencia en la liga. */
@@ -80,9 +98,10 @@ export class OddsService {
   }
 
   /**
-   * Captura las cuotas h2h de las seis ligas: 1 crédito por liga con eventos.
-   * No empieza si quedan menos de `minRemaining` créditos, y se detiene si
-   * bajan de ahí a la mitad.
+   * Captura las cuotas h2h de las seis ligas (1 crédito por liga con eventos) y
+   * de las copas europeas que tengan algún partido sin empezar en las próximas
+   * `cupWindowHours` (las demás no se piden). No empieza si quedan menos de
+   * `minRemaining` créditos, y se detiene si bajan de ahí a la mitad.
    */
   async capture(
     minRemaining: number,
@@ -116,9 +135,35 @@ export class OddsService {
     }
 
     let remaining = remainingBefore;
-    for (const { apiFootballId: league } of SUPPORTED_LEAGUES) {
-      const sportKey = ODDS_SPORT_KEYS[league];
-      const empty = emptyLeague(league, sportKey);
+    const targets = [
+      ...SUPPORTED_LEAGUES.map((l) => ({
+        league: l.apiFootballId,
+        sportKey: ODDS_SPORT_KEYS[l.apiFootballId],
+        cup: false,
+      })),
+      ...EUROPEAN_CUPS.map((c) => ({
+        league: c.apiFootballId,
+        sportKey: ODDS_CUP_SPORT_KEYS[c.apiFootballId],
+        cup: true,
+      })),
+    ];
+    for (const { league, sportKey, cup } of targets) {
+      const empty = emptyLeague(league, sportKey, cup);
+      if (cup) {
+        const upcoming = await this.upcomingFixtures(
+          league,
+          capturedAt,
+          this.config.cupWindowHours,
+        );
+        if (!upcoming) {
+          base.leagues.push({
+            ...empty,
+            status: 'no_upcoming',
+            error: `Sin partidos en las próximas ${this.config.cupWindowHours} h; no se pidió`,
+          });
+          continue;
+        }
+      }
       if (remaining < minRemaining) {
         base.leagues.push({
           ...empty,
@@ -139,6 +184,7 @@ export class OddsService {
           res.data,
           capturedAt,
           syncRunId,
+          cup,
         );
         result.credits = credits;
         base.leagues.push(result);
@@ -152,7 +198,9 @@ export class OddsService {
     base.remainingAfter = remaining;
 
     const ok = base.leagues.filter((l) => l.status === 'ok').length;
-    const problems = base.leagues.filter((l) => l.status !== 'ok');
+    const problems = base.leagues.filter(
+      (l) => l.status !== 'ok' && l.status !== 'no_upcoming',
+    );
     base.status = !problems.length ? 'success' : ok ? 'partial' : 'error';
     base.error = problems.length
       ? problems.map((l) => `${l.league}: ${l.error}`).join(' | ')
@@ -166,8 +214,13 @@ export class OddsService {
     events: OddsApiEvent[],
     capturedAt: Date,
     syncRunId: number | null,
+    /**
+     * Copa europea: los eventos sin emparejar se guardan sin partido y con
+     * aviso, y no se repite una captura idéntica a la última del evento.
+     */
+    cup = false,
   ): Promise<LeagueCapture> {
-    const out = emptyLeague(league, sportKey);
+    const out = emptyLeague(league, sportKey, cup);
     out.status = 'ok';
     out.events = events.length;
     // Solo eventos sin empezar: las cuotas en vivo no son mercado previo.
@@ -187,10 +240,58 @@ export class OddsService {
         new Date(Math.max(...times) + tolerance),
       ),
     ]);
-    const aliases = ODDS_TEAM_ALIASES[league] ?? {};
+    const aliases = oddsAliasesFor(league);
     const unknown = new Set<string>();
-    const rows: Partial<OddsSnapshot>[] = [];
+    const rows: (Partial<OddsSnapshot> & QuoteRef)[] = [];
     const seen = new Set<number>();
+    /** Eventos emparejados: sus capturas anteriores sin partido se ligan. */
+    const linkedEvents = new Map<string, number>();
+
+    const quote = (event: OddsApiEvent) => {
+      const market = chooseMarket(
+        event.bookmakers,
+        event.home_team,
+        event.away_team,
+        this.config.preferredBookmaker,
+      );
+      if (!market) return null;
+      const { probabilities: p, margin } = removeMargin(market.odds);
+      return {
+        market,
+        row: {
+          oddsEventId: event.id,
+          sportKey,
+          oddsHomeTeam: event.home_team,
+          oddsAwayTeam: event.away_team,
+          commenceTime: new Date(event.commence_time),
+          bookmaker: market.bookmaker,
+          bookmakers: market.bookmakers,
+          homeOdds: market.odds.home,
+          drawOdds: market.odds.draw,
+          awayOdds: market.odds.away,
+          homeProb: p.home,
+          drawProb: p.draw,
+          awayProb: p.away,
+          margin,
+          capturedAt,
+          bookmakerUpdatedAt: market.lastUpdate
+            ? new Date(market.lastUpdate)
+            : null,
+          syncRunId,
+        },
+      };
+    };
+    /** Copas: el evento se guarda sin partido, con el motivo como aviso. */
+    const keepUnlinked = (event: OddsApiEvent, reason: string) => {
+      if (!cup) return;
+      const q = quote(event);
+      if (!q) return;
+      rows.push({
+        ...q.row,
+        fixtureId: null,
+        linkWarning: reason.slice(0, 255),
+      });
+    };
 
     for (const event of upcoming) {
       const m = matchEvent(
@@ -218,62 +319,135 @@ export class OddsService {
         this.logger.warn(
           `Cuotas ${sportKey}: ${event.home_team} vs ${event.away_team} (${event.commence_time}) sin emparejar. ${reason}`,
         );
+        keepUnlinked(event, reason);
         continue;
       }
       // Dos eventos no deben caer en el mismo partido; si pasa, no se adivina cuál es.
       if (seen.has(m.fixture.id)) {
+        const reason = `Otro evento ya se emparejó con el partido ${m.fixture.id}`;
         out.unmatchedEvents.push({
           eventId: event.id,
           homeTeam: event.home_team,
           awayTeam: event.away_team,
           commenceTime: event.commence_time,
-          reason: `Otro evento ya se emparejó con el partido ${m.fixture.id}`,
+          reason,
         });
+        keepUnlinked(event, reason);
         continue;
       }
       seen.add(m.fixture.id);
       out.matched++;
+      linkedEvents.set(event.id, m.fixture.id);
 
-      const market = chooseMarket(
-        event.bookmakers,
-        event.home_team,
-        event.away_team,
-        this.config.preferredBookmaker,
-      );
-      if (!market) {
+      const q = quote(event);
+      if (!q) {
         out.withoutOdds++;
         continue;
       }
-      const { probabilities: p, margin } = removeMargin(market.odds);
-      rows.push({
-        fixtureId: m.fixture.id,
-        oddsEventId: event.id,
-        bookmaker: market.bookmaker,
-        bookmakers: market.bookmakers,
-        homeOdds: market.odds.home,
-        drawOdds: market.odds.draw,
-        awayOdds: market.odds.away,
-        homeProb: p.home,
-        drawProb: p.draw,
-        awayProb: p.away,
-        margin,
-        capturedAt,
-        bookmakerUpdatedAt: market.lastUpdate
-          ? new Date(market.lastUpdate)
-          : null,
-        syncRunId,
-      });
-      if (market.bookmaker === 'average') out.average++;
+      rows.push({ ...q.row, fixtureId: m.fixture.id, linkWarning: null });
+      if (q.market.bookmaker === 'average') out.average++;
       else out.pinnacle++;
     }
 
-    if (rows.length) await this.snapshots.insert(rows);
-    out.saved = rows.length;
+    let toInsert = rows;
+    if (cup) {
+      out.relinked = await this.relink(linkedEvents);
+      const { fresh, unchanged } = dropUnchanged(
+        rows,
+        await this.latestByEvent(rows.map((r) => r.oddsEventId)),
+      );
+      toInsert = fresh;
+      out.unchanged = unchanged.length;
+      out.savedUnlinked = fresh.filter((r) => r.fixtureId === null).length;
+    }
+    if (toInsert.length) await this.snapshots.insert(toInsert);
+    out.saved = toInsert.length;
     out.unmatchedTeams = [...unknown].sort();
     this.logger.log(
-      `Cuotas ${sportKey}: ${out.events} eventos, ${out.matched} emparejados, ${out.saved} guardados (${out.pinnacle} Pinnacle, ${out.average} promedio)`,
+      `Cuotas ${sportKey}: ${out.events} eventos, ${out.matched} emparejados, ${out.saved} guardados (${out.pinnacle} Pinnacle, ${out.average} promedio${cup ? `, ${out.savedUnlinked} sin partido, ${out.unchanged} sin cambios, ${out.relinked} ligados después` : ''})`,
     );
     return out;
+  }
+
+  /** ¿Hay algún partido de la competición sin empezar en las próximas horas? */
+  private async upcomingFixtures(
+    league: number,
+    now: Date,
+    windowHours: number,
+  ): Promise<number> {
+    const [row] = await this.dataSource.query<{ n: number | string }[]>(
+      `SELECT COUNT(*) AS n
+       FROM fixtures f
+       JOIN competitions c ON c.id = f.competition_id
+       WHERE c.api_football_id = ? AND f.status_short IN (?)
+         AND f.kickoff_at > ? AND f.kickoff_at <= ?`,
+      [
+        league,
+        [...NOT_STARTED_STATUSES],
+        now,
+        new Date(now.getTime() + windowHours * HOUR_MS),
+      ],
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  /** La última captura guardada de cada evento. */
+  private async latestByEvent(
+    eventIds: string[],
+  ): Promise<Map<string, QuoteRef>> {
+    const out = new Map<string, QuoteRef>();
+    if (!eventIds.length) return out;
+    const rows = await this.dataSource.query<
+      {
+        oddsEventId: string;
+        bookmaker: string;
+        homeOdds: number;
+        drawOdds: number;
+        awayOdds: number;
+        bookmakerUpdatedAt: Date | null;
+      }[]
+    >(
+      `SELECT o.odds_event_id AS oddsEventId, o.bookmaker,
+              o.home_odds AS homeOdds, o.draw_odds AS drawOdds,
+              o.away_odds AS awayOdds, o.bookmaker_updated_at AS bookmakerUpdatedAt
+       FROM odds_snapshots o
+       JOIN (SELECT odds_event_id, MAX(captured_at) AS last
+             FROM odds_snapshots WHERE odds_event_id IN (?)
+             GROUP BY odds_event_id) x
+         ON x.odds_event_id = o.odds_event_id AND x.last = o.captured_at`,
+      [[...new Set(eventIds)]],
+    );
+    for (const r of rows) {
+      out.set(r.oddsEventId, {
+        oddsEventId: r.oddsEventId,
+        bookmaker: r.bookmaker,
+        homeOdds: Number(r.homeOdds),
+        drawOdds: Number(r.drawOdds),
+        awayOdds: Number(r.awayOdds),
+        bookmakerUpdatedAt: r.bookmakerUpdatedAt
+          ? new Date(r.bookmakerUpdatedAt)
+          : null,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Liga al partido las capturas anteriores del mismo evento que se guardaron
+   * sin partido (p. ej. antes de agregar una equivalencia). Solo se usa un
+   * emparejamiento de esta corrida: nunca se adivina.
+   */
+  private async relink(linked: ReadonlyMap<string, number>): Promise<number> {
+    let n = 0;
+    for (const [eventId, fixtureId] of linked) {
+      const res = await this.dataSource.query<{ affectedRows?: number }>(
+        `UPDATE odds_snapshots SET fixture_id = ?, link_warning = NULL
+         WHERE odds_event_id = ? AND fixture_id IS NULL`,
+        [fixtureId, eventId],
+      );
+      n += res?.affectedRows ?? 0;
+    }
+    return n;
   }
 
   /** Equipos de la temporada actual de la liga. */
@@ -356,6 +530,7 @@ export class OddsService {
     });
     const byFixture = new Map<number, OddsSnapshot[]>();
     for (const s of all) {
+      if (s.fixtureId === null) continue; // no pasa: se filtró por fixtureId
       byFixture.set(s.fixtureId, [...(byFixture.get(s.fixtureId) ?? []), s]);
     }
     for (const f of fixtures) {
@@ -408,16 +583,24 @@ export class OddsService {
   }
 }
 
-function emptyLeague(league: number, sportKey: string): LeagueCapture {
+function emptyLeague(
+  league: number,
+  sportKey: string,
+  cup = false,
+): LeagueCapture {
   return {
     league,
     sportKey,
     status: 'ok',
+    cup,
     events: 0,
     inPlay: 0,
     matched: 0,
     withoutOdds: 0,
     saved: 0,
+    savedUnlinked: 0,
+    unchanged: 0,
+    relinked: 0,
     pinnacle: 0,
     average: 0,
     unmatchedTeams: [],

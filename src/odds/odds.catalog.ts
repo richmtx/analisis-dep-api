@@ -76,3 +76,86 @@ export const ODDS_TEAM_ALIASES: Readonly<
     Troyes: 110, // Estac Troyes
   },
 };
+
+/**
+ * Sport key de The Odds API de las copas europeas (EUROPEAN_CUPS). Confirmadas
+ * con GET /v4/sports el 2026-12-12.
+ */
+export const ODDS_CUP_SPORT_KEYS: Readonly<Record<number, string>> = {
+  2: 'soccer_uefa_champs_league',
+  3: 'soccer_uefa_europa_league',
+  848: 'soccer_uefa_europa_conference_league',
+};
+
+/** Ligas europeas del catálogo cuyas equivalencias valen también en las copas. */
+const EUROPEAN_LEAGUE_IDS = [39, 140, 135, 78, 61] as const;
+
+/**
+ * Equivalencias de equipos de otras ligas que juegan las copas. The Odds API usa
+ * el mismo nombre de un equipo en todas sus competiciones, así que los de las
+ * cinco ligas ya se cubren con ODDS_TEAM_ALIASES.
+ *
+ * Cada una se verificó el 2026-12-12 con GET /v4/sports/{sport}/events: el
+ * evento coincide en hora con un solo partido guardado y el rival ya estaba
+ * identificado (o ambos nombres son inequívocos). Un equipo que no esté aquí ni
+ * coincida por nombre se guarda sin partido y con aviso; no se adivina.
+ */
+export const ODDS_CUP_TEAM_ALIASES: Readonly<Record<string, number>> = {
+  // Champions League
+  'AEK Athens': 575, // AEK Athens FC
+  'Bodø/Glimt': 327, // Bodo/Glimt
+  'Club Brugge': 569, // Club Brugge KV
+  LASK: 1026, // Lask Linz
+  Porto: 212, // FC Porto
+  'Sabah FK': 13976, // Sabah FA
+  'Sporting Lisbon': 228, // Sporting CP
+  'Viking FK': 759, // Viking
+  'ŠK Slovan Bratislava': 656, // Slovan Bratislava
+  // Europa League
+  'Besiktas JK': 549, // Beşiktaş
+  'FC Ararat-Armenia': 3683, // Ararat-Armenia
+  'Ferencváros TC': 651, // Ferencvarosi TC
+  "Hapoel Be'er Sheva": 563, // Hapoel Beer Sheva
+  'Jagiellonia Białystok': 336, // Jagiellonia
+  'NK Celje': 4360, // Celje
+  'OFI Crete': 1124, // OFI
+  'Omonoia FC': 3402, // Omonia Nicosia
+  'PFC Levski Sofia': 646, // Levski Sofia
+  Salzburg: 571, // Red Bull Salzburg
+  'SK Sturm Graz': 637, // Sturm Graz
+  'Sparta Prague': 628, // Sparta Praha
+  'Union Saint-Gilloise': 1393, // Union St. Gilloise
+  'Viktoria Plzeň': 567, // Plzen
+  // Conference League
+  'AGF Aarhus': 406, // Aarhus
+  'FC Kairat': 664, // Kairat Almaty
+  'FC Twente Enschede': 415, // Twente
+  'FK Borac Banja Luka': 3364, // Borac Banja Luka
+  'FK Kauno Žalgiris': 3872, // Kauno Žalgiris
+  'Hajduk Split': 608, // HNK Hajduk Split
+  Hearts: 254, // Heart Of Midlothian
+  'KF Egnatia': 3327, // Egnatia Rrogozhinë
+  'KuPS Kuopio': 1165, // KuPS
+  'Pafos FC': 3403, // Pafos
+  'Panathinaikos FC': 617, // Panathinaikos
+  'PFC CSKA Sofia': 853, // CSKA Sofia
+  'Red Star Belgrade': 598, // FK Crvena Zvezda
+  'Riga FC': 10124, // Riga
+  'Sint Truiden': 735, // St. Truiden
+  'SK Brann': 319, // Brann
+};
+
+/**
+ * Equivalencias para emparejar una competición: las de su liga o, en una copa
+ * europea, las de las cinco ligas europeas más las de la copa.
+ */
+export function oddsAliasesFor(
+  league: number,
+): Readonly<Record<string, number>> {
+  if (!(league in ODDS_CUP_SPORT_KEYS)) return ODDS_TEAM_ALIASES[league] ?? {};
+  return Object.assign(
+    {},
+    ...EUROPEAN_LEAGUE_IDS.map((id) => ODDS_TEAM_ALIASES[id]),
+    ODDS_CUP_TEAM_ALIASES,
+  ) as Record<string, number>;
+}

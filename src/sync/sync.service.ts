@@ -17,6 +17,7 @@ import {
   SUPPORTED_LEAGUES,
   SUPPORTED_LEAGUE_IDS,
 } from '../football/leagues.catalog';
+import { EUROPEAN_CUP_IDS } from '../football/european-cups.catalog';
 import { IngestionService } from '../ingestion/ingestion.service';
 import { EnrichmentService } from '../enrichment/enrichment.service';
 import { StandingsService } from '../standings/standings.service';
@@ -380,11 +381,12 @@ export class SyncService
   }
 
   /**
-   * Ingesta con force de la temporada actual de cada liga del catálogo. La
-   * temporada actual se toma de GET /leagues (current: true), así el cambio de
-   * temporada se detecta solo. Esa respuesta queda en caché y la reutiliza
-   * ingestFixtures: 2 solicitudes por liga, más 1 por la tabla de posiciones si
-   * la guardada tiene 3 h o más.
+   * Ingesta con force de la temporada actual de cada liga del catálogo y de las
+   * copas europeas (EUROPEAN_CUPS). La temporada actual se toma de GET /leagues
+   * (current: true), así el cambio de temporada se detecta solo. Esa respuesta
+   * queda en caché y la reutiliza ingestFixtures: 2 solicitudes por competición,
+   * más 1 por la tabla de posiciones de cada liga del catálogo si la guardada
+   * tiene 3 h o más.
    */
   private syncFixtures(): Promise<TaskOutcome> {
     return this.writeMutex.runExclusive(() =>
@@ -515,7 +517,9 @@ export class SyncService
 
     const callsBefore = this.apiFootball.realRequestCount;
     const leagues: LeagueSyncResult[] = [];
-    for (const league of SUPPORTED_LEAGUE_IDS) {
+    // Las copas europeas solo se guardan: sin tabla de posiciones ni pronósticos.
+    for (const league of [...SUPPORTED_LEAGUE_IDS, ...EUROPEAN_CUP_IDS]) {
+      const isCup = EUROPEAN_CUP_IDS.includes(league);
       let season: number | null = null;
       try {
         const { data } = await this.apiFootball.getLeague(league, {
@@ -537,15 +541,9 @@ export class SyncService
         await this.markCurrentSeason(league, season);
         // Tabla de posiciones: a lo más una descarga cada 3 h por liga. Si falla,
         // la liga no cuenta como error; queda anotado en details.
-        let standings: string;
-        try {
-          standings = (await this.standings.refreshIfStale(league, season))
-            ? 'downloaded'
-            : 'fresh';
-        } catch (err) {
-          standings = `error: ${errorMessage(err)}`;
-          this.logger.warn(`Tabla de posiciones ${league}: ${standings}`);
-        }
+        const standings = isCup
+          ? undefined
+          : await this.refreshStandings(league, season);
         leagues.push({
           league,
           season,
@@ -585,6 +583,22 @@ export class SyncService
         : null,
       details: { remainingBefore, remainingAfter, leagues },
     };
+  }
+
+  /** "downloaded", "fresh" o el error; un error no hace fallar la liga. */
+  private async refreshStandings(
+    league: number,
+    season: number,
+  ): Promise<string> {
+    try {
+      return (await this.standings.refreshIfStale(league, season))
+        ? 'downloaded'
+        : 'fresh';
+    } catch (err) {
+      const standings = `error: ${errorMessage(err)}`;
+      this.logger.warn(`Tabla de posiciones ${league}: ${standings}`);
+      return standings;
+    }
   }
 
   /** Deja is_current solo en la temporada que API-Football marca como actual. */
@@ -675,8 +689,10 @@ export class SyncService
   }
 
   /**
-   * Captura diaria de cuotas de The Odds API (1 crédito por liga). No corre si
-   * quedan menos de SYNC_ODDS_MIN_REMAINING_CREDITS créditos.
+   * Captura diaria de cuotas de The Odds API (1 crédito por liga). Las copas
+   * europeas solo se piden si tienen partidos en las próximas
+   * ODDS_CUP_WINDOW_HOURS. No corre si quedan menos de
+   * SYNC_ODDS_MIN_REMAINING_CREDITS créditos.
    */
   private async syncOdds(runId: number): Promise<TaskOutcome> {
     const r = await this.odds.capture(
