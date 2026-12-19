@@ -11,27 +11,27 @@ export const PERFORMANCE_DEFINITIONS: Record<
 > = {
   live: {
     title: 'Desempeño real',
-    text: 'Partidos terminados de la bitácora de pronósticos previos (pre_match_predictions): la última captura del pronóstico 1X2 de Dixon-Coles antes del inicio, comparada con el resultado al minuto 90.',
+    text: 'Partidos terminados de la bitácora: la última predicción del modelo (local, empate o visitante) antes del inicio de cada partido, comparada con el resultado al minuto 90.',
   },
   formulas: {
     title: 'Mismas fórmulas que el histórico',
-    text: 'Log loss = −ln p(resultado), con p recortada a 1e-15; Brier = suma en local, empate y visitante de (p − resultado)², de 0 a 2; acierto = el resultado más probable ocurrió (en empate de probabilidades gana local, luego empate). Las tres se promedian por partido, igual que en historical.',
+    text: 'Log loss = −ln p(resultado), con p recortada a 1e-15; Brier = suma en local, empate y visitante de (p − resultado)², de 0 a 2; acierto = el resultado más probable ocurrió (en empate de probabilidades gana local, luego empate). Las tres se promedian por partido, igual que en la evaluación histórica.',
   },
   comparison: {
     title: 'Modelo contra mercado',
-    text: 'model, market y difference se calculan sobre los mismos partidos: los que tienen momio antes del inicio. difference = modelo − mercado: en log loss y Brier, negativo favorece al modelo; en acierto, positivo favorece al modelo. modelAllMatches es el modelo en todos los calificados, como modelo_todos_los_partidos del histórico.',
+    text: 'El modelo, el mercado y la diferencia se calculan sobre los mismos partidos: los que tienen momio antes del inicio. Diferencia = modelo − mercado: en log loss y Brier, un valor negativo favorece al modelo; en acierto, uno positivo favorece al modelo. Aparte se muestra el modelo en todos los partidos calificados, tengan momio o no, igual que en la evaluación histórica.',
   },
   withoutMarket: {
     title: 'Partidos sin momio',
-    text: 'Partidos calificados sin ninguna captura de momios antes del inicio. Se cuentan aparte y no entran en la comparación, el desacuerdo ni la calibración; sí entran en modelAllMatches.',
+    text: 'Partidos calificados sin ningún momio registrado antes del inicio. Se cuentan aparte y no entran en la comparación, el desacuerdo ni la calibración; sí entran en el resultado del modelo en todos los partidos.',
   },
   market: {
     title: 'Mercado en vivo (diferencia con el histórico)',
-    text: 'El histórico usa Pinnacle al cierre (football-data.co.uk). Aquí se usa la última captura de The Odds API hecha antes del inicio: Pinnacle si lo trae y, si no, el promedio de las casas disponibles. La captura puede ser de minutos u horas antes del inicio, no exactamente el cierre. En ambos casos el margen se quita igual (1/cuota normalizado para que sumen 1).',
+    text: 'El histórico usa los momios de cierre de Pinnacle. Aquí se usan los últimos momios registrados antes del inicio: los de Pinnacle si están disponibles y, si no, el promedio de las casas de apuestas disponibles. Pueden ser de minutos u horas antes del inicio, no exactamente los de cierre. En ambos casos el margen de la casa se quita igual (1/momio, ajustado para que las tres probabilidades sumen 100 %).',
   },
   forecastTiming: {
     title: 'Momento del pronóstico (diferencia con el histórico)',
-    text: 'Desde el 18 de diciembre de 2026, pre_match_predictions guarda una captura nueva del pronóstico cada vez que cambia antes del inicio, y se califica la última captura antes del inicio, igual que el mercado (la última captura de momios antes del inicio). Antes de esa fecha se guardaba solo el primer pronóstico, que podía ser de días antes; esos partidos conservan esa única captura, así que en ellos el modelo queda en ligera desventaja frente al mercado. El histórico predice cada partido con los partidos de días anteriores.',
+    text: 'Desde el 18 de diciembre de 2026, la bitácora califica la última predicción del modelo antes de cada partido, igual que con el mercado, que usa los últimos momios antes del inicio. Los partidos anteriores conservan la única predicción que se guardó, que era la primera y podía ser de días antes; en ellos el modelo queda en ligera desventaja frente al mercado. El histórico predice cada partido con los partidos de días anteriores.',
   },
   scope: {
     title: 'Partidos incluidos (diferencia con el histórico)',
@@ -39,15 +39,15 @@ export const PERFORMANCE_DEFINITIONS: Record<
   },
   noIntervals: {
     title: 'Sin intervalo de confianza',
-    text: 'La sección live no calcula el intervalo por bootstrap del histórico; con pocos partidos la diferencia puede deberse al azar.',
+    text: 'El desempeño real no incluye el intervalo de confianza que sí tiene el histórico; con pocos partidos, la diferencia puede deberse al azar.',
   },
   weekly: {
     title: 'Serie por semana',
-    text: 'Semanas de lunes a domingo en hora de México (America/Mexico_City), según la hora de inicio de cada partido. week cubre solo esa semana; cumulative, todo hasta su domingo. Las semanas sin partidos aparecen con 0.',
+    text: 'Semanas de lunes a domingo en hora del centro de México, según la hora de inicio de cada partido. Cada semana muestra su propio resultado y el acumulado hasta su domingo. Las semanas sin partidos aparecen con 0.',
   },
   disagreement: {
     title: 'Desacuerdo con el mercado',
-    text: 'Igual que el histórico: la mayor diferencia en puntos entre modelo y mercado en local, empate o visitante, en grupos [desde, hasta): menos de 5, de 5 a 10, de 10 a 15 y más de 15. Los grupos suman todos los partidos con momio. differentFavorite cuenta los partidos en que el resultado más probable del modelo no es el del mercado y quién acertó (neither: ocurrió el tercero).',
+    text: 'Igual que en el histórico: la mayor diferencia en puntos entre modelo y mercado en local, empate o visitante, en grupos: menos de 5, de 5 a menos de 10, de 10 a menos de 15 y 15 o más. Los grupos suman todos los partidos con momio. También se cuentan los partidos en que el resultado más probable del modelo no es el del mercado, y quién acertó: el modelo, el mercado o ninguno (cuando ocurrió el tercer resultado).',
   },
   calibration: {
     title: 'Calibración',
@@ -55,14 +55,14 @@ export const PERFORMANCE_DEFINITIONS: Record<
   },
   lowSample: {
     title: 'Muestra pequeña',
-    text: `lowSample = true con menos de ${MIN_LIVE_MATCHES} partidos con momio (el mismo umbral que la bitácora de mercados). Se marca en el total, en cada liga y en cada semana.`,
+    text: `Con menos de ${MIN_LIVE_MATCHES} partidos con momio, el resultado se marca como muestra pequeña (el mismo umbral que la bitácora de mercados). Se marca en el total, en cada liga y en cada semana.`,
   },
   marketsSummary: {
     title: 'Mercados nuevos',
-    text: 'El desempeño real de córners, tiros a puerta, tarjetas y primer tiempo está en /api/journal/markets/summary (marketsSummary.url); el histórico de esos mercados, en historical.mercados_nuevos.',
+    text: 'El desempeño real de córners, tiros a puerta, tarjetas y primer tiempo está en el resumen de la bitácora de mercados; su evaluación histórica, en la sección de mercados nuevos del histórico.',
   },
   historicalStatus: {
     title: 'Evaluación histórica',
-    text: 'Se pide a GET /performance del servicio de modelos al arrancar y cada 6 horas, y se guarda en memoria. Si el servicio no responde, historical es null y historicalStatus.reason dice por qué; si ya había una copia, se sirve esa con stale = true. Con league, historical trae solo esa liga (sin todas_las_ligas ni los totales).',
+    text: 'Se obtiene del servicio de modelos al arrancar y cada 6 horas. Si el servicio no responde, no se muestra y se indica el motivo; si ya había una copia anterior, se muestra esa, marcada como desactualizada. Al filtrar por liga, se muestra solo esa liga, sin el total de todas las ligas.',
   },
 };

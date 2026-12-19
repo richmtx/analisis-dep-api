@@ -49,7 +49,7 @@ export const SUMMARY_DEFINITIONS = {
   calibration:
     'Todas las probabilidades (cada lado de cada partido) en rangos de 10 %: probabilidad media predicha contra frecuencia con la que ocurrió.',
   matchResult:
-    'El 1X2 (match_result) sale de la bitácora de pronósticos previos (pre_match_predictions, Dixon-Coles): la última captura antes del inicio, con las mismas métricas por lado. Su log loss y Brier no son los multiclase de /api/journal.',
+    'El resultado del partido (local, empate o visitante) sale de la bitácora de pronósticos: la última predicción del modelo antes del inicio, con las mismas métricas por lado. Su log loss y Brier se calculan por lado, así que no coinciden con los de la bitácora de pronósticos, que considera los tres resultados juntos.',
   lowSample: `Con menos de ${MIN_MARKET_CASES} predicciones calificadas el resultado aún no dice mucho.`,
 };
 
