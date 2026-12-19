@@ -8,6 +8,7 @@ import { Fixture } from '../football/entities/fixture.entity';
 import { FINISHED_STATUSES, describeStatus } from '../football/fixture-status';
 import { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
+import { latestPreMatchCaptures } from '../predictions/pre-match-captures';
 import { PredictionsService } from '../predictions/predictions.service';
 import { StandingsService } from '../standings/standings.service';
 import { matchDataStatus } from '../sync/live-rules';
@@ -74,7 +75,7 @@ export class FullAnalysisService {
       match,
     ] = await Promise.all([
       this.analysis.headToHeadFor(fixture, H2H_LENGTH),
-      this.preMatch.findOneBy({ fixtureId: fixture.id }),
+      this.preMatchFor(fixture),
       this.predictions.getForFixtures([fixture]),
       this.standings.forFixture(fixture),
       this.comparedStats(fixture, fixture.homeTeamId),
@@ -156,6 +157,32 @@ export class FullAnalysisService {
       last5: averageTeamStats(matches.slice(0, LAST_N)),
       season: averageTeamStats(matches),
     };
+  }
+
+  /**
+   * Pronóstico previo a mostrar: la última captura 1X2 antes del inicio. Si
+   * ninguna quedó antes (el inicio se adelantó), la más reciente, que se marca
+   * con afterKickoff como antes.
+   */
+  private async preMatchFor(f: Fixture): Promise<PreMatchPrediction | null> {
+    const all = await this.preMatch.find({ where: { fixtureId: f.id } });
+    const rows = all.map((p) => ({
+      p,
+      fixtureId: p.fixtureId,
+      computedAt: p.computedAt,
+      kickoffAt: f.kickoffAt,
+    }));
+    const [before] = latestPreMatchCaptures(rows);
+    if (before) return before.p;
+    return (
+      all.reduce<PreMatchPrediction | null>(
+        (best, p) =>
+          !best || p.computedAt.getTime() > best.computedAt.getTime()
+            ? p
+            : best,
+        null,
+      ) ?? null
+    );
   }
 
   /** Capturas de cuotas hechas antes del inicio, en orden cronológico. */

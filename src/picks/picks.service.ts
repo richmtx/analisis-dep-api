@@ -13,6 +13,7 @@ import { OddsSnapshot } from '../odds/entities/odds-snapshot.entity';
 import { OddsService } from '../odds/odds.service';
 import type { ModelPredictionError } from '../predictions/model-service.types';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
+import { latestPreMatchCaptures } from '../predictions/pre-match-captures';
 import { marketsForFilter } from '../predictions/markets/market-catalog';
 import {
   PredictionsService,
@@ -124,9 +125,17 @@ export class PicksService {
       let matchResult: PickMatchResult | null = null;
       if (withMatchResult) {
         const live = current.get(f.id);
-        const prev = preMatch.find(
-          (p) => p.fixtureId === f.id && p.computedAt < f.kickoffAt,
-        );
+        // De la bitácora 1X2, la última captura antes del inicio.
+        const prev = latestPreMatchCaptures(
+          preMatch
+            .filter((p) => p.fixtureId === f.id)
+            .map((p) => ({
+              p,
+              fixtureId: p.fixtureId,
+              computedAt: p.computedAt,
+              kickoffAt: f.kickoffAt,
+            })),
+        )[0]?.p;
         const source = live
           ? { p: live.prediction, at: live.computedAt }
           : prev

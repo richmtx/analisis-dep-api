@@ -15,6 +15,10 @@ import {
 } from './model-service.client';
 import { ModelPrediction, ModelPredictionError } from './model-service.types';
 import {
+  PreMatchCaptureState,
+  shouldCapturePreMatch,
+} from './pre-match-captures';
+import {
   canReuseSaved,
   isPreMatch,
   needsSchemaRefresh,
@@ -165,7 +169,6 @@ export class PredictionsService {
       const schemaVersion = res.response_schema_version ?? 1;
       this.serviceSchemaVersion = schemaVersion;
       const rows: Partial<Prediction>[] = [];
-      const preMatchRows: Partial<PreMatchPrediction>[] = [];
 
       for (const p of res.predictions) {
         const fixture = byApiId.get(p.fixture_id);
@@ -177,11 +180,8 @@ export class PredictionsService {
           response: p,
           computedAt,
         };
-        // La versión solo va a predictions: pre_match_predictions no se toca.
+        // La versión solo va a predictions.
         rows.push({ ...row, responseSchemaVersion: schemaVersion });
-        if (isPreMatch(fixture, computedAt)) {
-          preMatchRows.push({ ...row, kickoffAt: fixture.kickoffAt });
-        }
       }
       for (const e of res.errors) {
         const fixture = byApiId.get(e.fixture_id);
@@ -192,36 +192,141 @@ export class PredictionsService {
       if (rows.length) {
         await this.repo.upsert(rows, ['fixtureId', 'modelVersion']);
       }
-      // INSERT IGNORE: solo entra la primera predicción previa de cada partido,
-      // con la captura de cuotas que existía en ese momento.
-      if (preMatchRows.length) {
-        const markets = await this.odds.latestBefore(
-          preMatchRows.map((r) => ({
-            id: r.fixtureId!,
-            kickoffAt: r.kickoffAt!,
-          })),
-          computedAt,
-        );
-        for (const r of preMatchRows) {
-          r.oddsSnapshotId = markets.get(r.fixtureId!)?.id ?? null;
-        }
-        await this.preMatch
-          .createQueryBuilder()
-          .insert()
-          .values(preMatchRows)
-          .orIgnore()
-          // Con IGNORE puede no insertarse ninguna fila; TypeORM fallaría al
-          // intentar asignar los ids generados a las entidades.
-          .updateEntity(false)
-          .execute();
-      }
       this.logger.log(
         `Servicio de modelos: ${res.predictions.length} predicciones nuevas, ${res.errors.length} errores`,
       );
     }
 
+    await this.capturePreMatch(
+      supported.flatMap((f) => {
+        const p = predictions.get(f.id);
+        return p
+          ? [{ fixture: f, prediction: p.prediction, computedAt: p.computedAt }]
+          : [];
+      }),
+    );
     await this.captureMarkets(supported, predictions);
     return result;
+  }
+
+  /**
+   * Bitácora 1X2 (pre_match_predictions): guarda una captura nueva de cada
+   * partido que no ha empezado si la predicción (nueva o reutilizada) se
+   * calculó antes del inicio y cambió respecto a la última captura
+   * (pre-match-captures.ts). Nunca modifica ni borra capturas. Cada captura
+   * lleva la última captura de cuotas que existía al calcularla. Devuelve
+   * cuántas filas se insertaron.
+   */
+  async capturePreMatch(
+    inputs: readonly {
+      fixture: Pick<FixtureRef, 'id' | 'statusShort' | 'kickoffAt'>;
+      prediction: ModelPrediction;
+      computedAt: Date;
+    }[],
+    now = new Date(),
+  ): Promise<number> {
+    const eligible = inputs.filter(
+      (i) =>
+        now.getTime() < i.fixture.kickoffAt.getTime() &&
+        isPreMatch(i.fixture, i.computedAt),
+    );
+    if (!eligible.length) return 0;
+
+    const latest = await this.latestPreMatch(eligible.map((i) => i.fixture.id));
+    const rows: Partial<PreMatchPrediction>[] = [];
+    for (const i of eligible) {
+      const dc = i.prediction.dixon_coles;
+      const fresh = {
+        computedAt: i.computedAt,
+        modelVersion: i.prediction.model_version,
+        home: dc.home,
+        draw: dc.draw,
+        away: dc.away,
+      };
+      if (!shouldCapturePreMatch(latest.get(i.fixture.id), fresh)) continue;
+      rows.push({
+        fixtureId: i.fixture.id,
+        modelVersion: i.prediction.model_version,
+        response: i.prediction,
+        computedAt: i.computedAt,
+        kickoffAt: i.fixture.kickoffAt,
+      });
+    }
+    if (!rows.length) return 0;
+
+    // Cuotas: la última captura antes del momento de cada predicción.
+    const byTime = new Map<number, Partial<PreMatchPrediction>[]>();
+    for (const r of rows) {
+      const t = r.computedAt!.getTime();
+      byTime.set(t, [...(byTime.get(t) ?? []), r]);
+    }
+    for (const [t, group] of byTime) {
+      const markets = await this.odds.latestBefore(
+        group.map((r) => ({ id: r.fixtureId!, kickoffAt: r.kickoffAt! })),
+        new Date(t),
+      );
+      for (const r of group) {
+        r.oddsSnapshotId = markets.get(r.fixtureId!)?.id ?? null;
+      }
+    }
+
+    const res = await this.preMatch
+      .createQueryBuilder()
+      .insert()
+      .values(rows)
+      // Si otro pedido simultáneo ya guardó la misma captura (mismo partido y
+      // computed_at), no pasa nada.
+      .orIgnore()
+      // Con IGNORE puede no insertarse ninguna fila; TypeORM fallaría al
+      // intentar asignar los ids generados a las entidades.
+      .updateEntity(false)
+      .execute();
+    const inserted =
+      (res.raw as { affectedRows?: number } | undefined)?.affectedRows ?? 0;
+    if (inserted) {
+      this.logger.log(`Bitácora 1X2: ${inserted} capturas nuevas`);
+    }
+    return inserted;
+  }
+
+  /** Última captura 1X2 de cada partido (por id interno). */
+  private async latestPreMatch(
+    fixtureIds: number[],
+  ): Promise<Map<number, PreMatchCaptureState>> {
+    const rows = await this.preMatch.manager.query<
+      {
+        fixtureId: number | string;
+        computedAt: Date | string;
+        modelVersion: string;
+        home: number | string | null;
+        draw: number | string | null;
+        away: number | string | null;
+      }[]
+    >(
+      `SELECT p.fixture_id AS fixtureId, p.computed_at AS computedAt,
+              p.model_version AS modelVersion,
+              JSON_EXTRACT(p.response, '$.dixon_coles.home') AS home,
+              JSON_EXTRACT(p.response, '$.dixon_coles.draw') AS draw,
+              JSON_EXTRACT(p.response, '$.dixon_coles.away') AS away
+       FROM pre_match_predictions p
+       JOIN (SELECT fixture_id, MAX(computed_at) AS mx
+             FROM pre_match_predictions
+             WHERE fixture_id IN (?)
+             GROUP BY fixture_id) l
+         ON l.fixture_id = p.fixture_id AND l.mx = p.computed_at`,
+      [fixtureIds],
+    );
+    const out = new Map<number, PreMatchCaptureState>();
+    for (const r of rows) {
+      out.set(Number(r.fixtureId), {
+        computedAt: utcDate(r.computedAt),
+        modelVersion: r.modelVersion,
+        home: Number(r.home),
+        draw: Number(r.draw),
+        away: Number(r.away),
+      });
+    }
+    return out;
   }
 
   /**

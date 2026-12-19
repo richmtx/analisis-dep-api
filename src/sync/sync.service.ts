@@ -613,7 +613,8 @@ export class SyncService
 
   /**
    * Pide predicciones de los partidos sin empezar de las próximas horas, para que
-   * la primera quede en pre_match_predictions antes del inicio. Reutiliza las
+   * pre_match_predictions guarde una captura nueva de cada partido cuando cambie
+   * antes del inicio (la última es la que se califica). Reutiliza las
    * vigentes (PredictionsService) y no gasta solicitudes de API-Football.
    */
   private async syncPredictions(): Promise<TaskOutcome> {
@@ -655,9 +656,11 @@ export class SyncService
     }
 
     const ids = upcoming.map((f) => f.id);
+    // Filas = capturas: la diferencia son las capturas nuevas de esta corrida.
     const before = await this.preMatch.count({ where: { fixtureId: In(ids) } });
     const result = await this.predictions.getForFixtures(upcoming);
     const after = await this.preMatch.count({ where: { fixtureId: In(ids) } });
+    const withPreMatch = await this.fixturesWithPreMatch(ids);
     const withMarkets = await this.marketJournal.fixturesWithCaptures(ids);
 
     if (!result.available) {
@@ -680,7 +683,7 @@ export class SyncService
       details: {
         windowHours,
         fixturesInWindow: upcoming.length,
-        withPreMatchPrediction: after,
+        withPreMatchPrediction: withPreMatch,
         withMarketCaptures: withMarkets,
         withoutPrediction: result.errors.size,
         errorsByCode,
@@ -860,7 +863,17 @@ export class SyncService
     }
   }
 
-  /** Predicciones previas guardadas por liga, y cobertura de la ventana actual. */
+  /** Cuántos de estos partidos tienen al menos una captura 1X2. */
+  private async fixturesWithPreMatch(ids: number[]): Promise<number> {
+    if (!ids.length) return 0;
+    const [row] = await this.dataSource.query<{ n: number | string }[]>(
+      `SELECT COUNT(DISTINCT fixture_id) AS n FROM pre_match_predictions WHERE fixture_id IN (?)`,
+      [ids],
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  /** Partidos con pronóstico previo por liga, y cobertura de la ventana actual. */
   private async preMatchByLeague(now: Date) {
     const { from, to } = upcomingWindow(
       now,
@@ -869,7 +882,7 @@ export class SyncService
     const saved = await this.dataSource.query<
       { league: number; saved: string }[]
     >(
-      `SELECT c.api_football_id AS league, COUNT(*) AS saved
+      `SELECT c.api_football_id AS league, COUNT(DISTINCT p.fixture_id) AS saved
        FROM pre_match_predictions p
        JOIN fixtures f ON f.id = p.fixture_id
        JOIN competitions c ON c.id = f.competition_id
@@ -878,7 +891,8 @@ export class SyncService
     const upcoming = await this.dataSource.query<
       { league: number; total: string; covered: string }[]
     >(
-      `SELECT c.api_football_id AS league, COUNT(*) AS total, COUNT(p.id) AS covered
+      `SELECT c.api_football_id AS league, COUNT(DISTINCT f.id) AS total,
+              COUNT(DISTINCT p.fixture_id) AS covered
        FROM fixtures f
        JOIN competitions c ON c.id = f.competition_id
        LEFT JOIN pre_match_predictions p ON p.fixture_id = f.id

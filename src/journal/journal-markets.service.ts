@@ -7,6 +7,7 @@ import { FINISHED_STATUSES } from '../football/fixture-status';
 import { PreMatchMarketPrediction } from '../predictions/entities/pre-match-market-prediction.entity';
 import { PreMatchPrediction } from '../predictions/entities/pre-match-prediction.entity';
 import { marketsForFilter } from '../predictions/markets/market-catalog';
+import { latestPreMatchSql } from '../predictions/pre-match-captures';
 import {
   type MatchFacts,
   buildMatchFacts,
@@ -48,7 +49,7 @@ export const SUMMARY_DEFINITIONS = {
   calibration:
     'Todas las probabilidades (cada lado de cada partido) en rangos de 10 %: probabilidad media predicha contra frecuencia con la que ocurrió.',
   matchResult:
-    'El 1X2 (match_result) sale de la bitácora de pronósticos previos (pre_match_predictions, Dixon-Coles), con las mismas métricas por lado. Su log loss y Brier no son los multiclase de /api/journal.',
+    'El 1X2 (match_result) sale de la bitácora de pronósticos previos (pre_match_predictions, Dixon-Coles): la última captura antes del inicio, con las mismas métricas por lado. Su log loss y Brier no son los multiclase de /api/journal.',
   lowSample: `Con menos de ${MIN_MARKET_CASES} predicciones calificadas el resultado aún no dice mucho.`,
 };
 
@@ -183,9 +184,15 @@ export class JournalMarketsService {
         ),
       });
       const mine: CaptureRow[] = rows.filter((r) => r.fixtureId === f.id);
-      const p = preMatch.find((x) => x.fixtureId === f.id);
-      if (p && p.computedAt.getTime() < f.kickoffAt.getTime()) {
-        mine.push(...matchResultRows(p));
+      // Todas las capturas 1X2 antes del inicio; buildMarketViews califica la
+      // última y cuenta las anteriores en earlierCaptures, como los demás.
+      for (const p of preMatch) {
+        if (
+          p.fixtureId === f.id &&
+          p.computedAt.getTime() < f.kickoffAt.getTime()
+        ) {
+          mine.push(...matchResultRows(p));
+        }
       }
       out.set(f.id, buildMarketViews(mine, f.kickoffAt, facts));
     }
@@ -325,7 +332,7 @@ export class JournalMarketsService {
   ): Promise<number[]> {
     const { where, params } = this.filters(q);
     const rows = await this.dataSource.query<{ id: Num }[]>(
-      `SELECT p.fixture_id AS id
+      `SELECT DISTINCT p.fixture_id AS id
        FROM pre_match_predictions p
        JOIN fixtures f ON f.id = p.fixture_id
        JOIN competitions c ON c.id = f.competition_id
@@ -336,7 +343,10 @@ export class JournalMarketsService {
     return rows.map((r) => Number(r.id));
   }
 
-  /** El 1X2 previo de los partidos terminados, como lados calificados. */
+  /**
+   * El 1X2 previo de los partidos terminados (la última captura antes del
+   * inicio), como lados calificados.
+   */
   private async matchResultSides(
     q: JournalMarketsSummaryQuery,
   ): Promise<GradedSide[]> {
@@ -362,7 +372,7 @@ export class JournalMarketsService {
        JOIN fixtures f ON f.id = p.fixture_id
        JOIN competitions c ON c.id = f.competition_id
        JOIN seasons s ON s.id = f.season_id
-       WHERE p.computed_at < f.kickoff_at AND f.status_short IN (?) ${where}`,
+       WHERE ${latestPreMatchSql('p', 'f')} AND f.status_short IN (?) ${where}`,
       [[...FINISHED_STATUSES], ...params],
     );
     const out: GradedSide[] = [];

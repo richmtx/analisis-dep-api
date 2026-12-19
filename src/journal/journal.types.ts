@@ -26,7 +26,7 @@ export interface JournalEntry {
   status: FixtureStatusView;
   /** null si no ha empezado. fulltime (minuto 90) es el que se evalúa. */
   score: { home: number; away: number; fulltime: GoalsPair | null } | null;
-  /** Cuándo se hizo el pronóstico (siempre antes de kickoffAt). */
+  /** Cuándo se hizo la captura que cuenta: la última antes de kickoffAt. */
   forecastAt: string;
   /**
    * Cuándo se capturó el mercado con el que se compara (siempre antes de

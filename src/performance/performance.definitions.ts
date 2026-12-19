@@ -11,7 +11,7 @@ export const PERFORMANCE_DEFINITIONS: Record<
 > = {
   live: {
     title: 'Desempeño real',
-    text: 'Partidos terminados de la bitácora de pronósticos previos (pre_match_predictions): el pronóstico 1X2 de Dixon-Coles hecho antes del inicio, comparado con el resultado al minuto 90.',
+    text: 'Partidos terminados de la bitácora de pronósticos previos (pre_match_predictions): la última captura del pronóstico 1X2 de Dixon-Coles antes del inicio, comparada con el resultado al minuto 90.',
   },
   formulas: {
     title: 'Mismas fórmulas que el histórico',
@@ -31,7 +31,7 @@ export const PERFORMANCE_DEFINITIONS: Record<
   },
   forecastTiming: {
     title: 'Momento del pronóstico (diferencia con el histórico)',
-    text: 'pre_match_predictions guarda un solo pronóstico por partido: el primero que se hizo antes del inicio, que puede ser de días antes; el mercado, en cambio, es la última captura antes del inicio. El histórico predice cada partido con los partidos de días anteriores. Esto pone al modelo en ligera desventaja frente al mercado en vivo.',
+    text: 'Desde el 18 de diciembre de 2026, pre_match_predictions guarda una captura nueva del pronóstico cada vez que cambia antes del inicio, y se califica la última captura antes del inicio, igual que el mercado (la última captura de momios antes del inicio). Antes de esa fecha se guardaba solo el primer pronóstico, que podía ser de días antes; esos partidos conservan esa única captura, así que en ellos el modelo queda en ligera desventaja frente al mercado. El histórico predice cada partido con los partidos de días anteriores.',
   },
   scope: {
     title: 'Partidos incluidos (diferencia con el histórico)',

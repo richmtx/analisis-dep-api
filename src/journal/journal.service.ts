@@ -15,9 +15,9 @@ import {
   matchMetrics,
   metricsGroup,
   outcomeFromScore,
-  selectPreMatchForecasts,
   summarize,
 } from './journal-metrics';
+import { latestPreMatchCaptures } from '../predictions/pre-match-captures';
 import { JournalEntry, JournalPage } from './journal.types';
 
 @Injectable()
@@ -30,8 +30,9 @@ export class JournalService {
   ) {}
 
   /**
-   * Bitácora de pronósticos previos. Solo usa pre_match_predictions y, por si
-   * acaso, descarta cualquiera hecho en el inicio del partido o después.
+   * Bitácora de pronósticos previos. Solo usa pre_match_predictions: de cada
+   * partido, la última captura antes del inicio (nunca una hecha en el inicio
+   * o después).
    * El resumen cubre todos los filtrados, no solo la página.
    */
   async list(q: JournalQuery): Promise<JournalPage> {
@@ -84,9 +85,10 @@ export class JournalService {
     if (q.season) qb.andWhere('s.year = :season', { season: q.season });
     const rows = await qb.getMany();
 
-    const forecasts = selectPreMatchForecasts(
+    const forecasts = latestPreMatchCaptures(
       rows.map((p) => ({
         p,
+        fixtureId: p.fixtureId,
         computedAt: p.computedAt,
         kickoffAt: p.fixture.kickoffAt,
       })),
@@ -110,8 +112,8 @@ export class JournalService {
     const leagueId = f.competition.apiFootballId;
     const dc = p.response.dixon_coles;
     const model = { home: dc.home, draw: dc.draw, away: dc.away };
-    // Solo la captura guardada con el pronóstico: nunca el cierre ni una posterior.
-    // La última captura antes del inicio, aunque sea posterior al pronóstico.
+    // La última captura de cuotas antes del inicio, aunque sea posterior al
+    // pronóstico; nunca una del inicio o después.
     const snap = comparisonSnapshot(snapshots, f.kickoffAt);
     const m = snap ? resolveMarket(true, null, snap) : null;
     const market =

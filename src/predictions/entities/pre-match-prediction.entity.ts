@@ -12,12 +12,16 @@ import { OddsSnapshot } from '../../odds/entities/odds-snapshot.entity';
 import type { ModelPrediction } from '../model-service.types';
 
 /**
- * Bitácora de pronósticos: la primera predicción que se pidió de un partido antes
- * de que empezara. Una por partido; se inserta con INSERT IGNORE y nunca se
- * sobrescribe, aunque después cambien el modelo o los resultados.
+ * Bitácora de pronósticos 1X2: capturas de la predicción de un partido hechas
+ * antes de que empezara (pre-match-captures.ts).
+ *
+ * - Se agrega una captura cuando cambian las probabilidades 1X2 o el
+ *   model_version respecto a la última; nunca se modifica ni se borra una.
+ * - Cuenta la última captura antes del inicio. Hasta el 2026-12-18 se guardaba
+ *   solo la primera, así que esos partidos tienen una sola captura.
  */
 @Entity('pre_match_predictions')
-@Unique('uq_pre_match_predictions_fixture', ['fixtureId'])
+@Unique('uq_pre_match_predictions_capture', ['fixtureId', 'computedAt'])
 export class PreMatchPrediction {
   @PrimaryGeneratedColumn({ unsigned: true })
   id: number;
@@ -36,7 +40,7 @@ export class PreMatchPrediction {
   @Column({ type: 'json' })
   response: ModelPrediction;
 
-  /** Cuándo se pidió la predicción. */
+  /** Cuándo se pidió la predicción: la fecha de la captura. */
   @Column({ name: 'computed_at', type: 'datetime', precision: 6 })
   computedAt: Date;
 
